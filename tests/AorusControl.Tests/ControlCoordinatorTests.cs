@@ -1495,14 +1495,14 @@ namespace AorusControl.Tests
                 TestAssert.Equal(true, form.SettingsVisible);
                 TestAssert.True(form.RetrySize.Width <= 40 && form.RetrySize.Height <= 40, "Refresh must stay a small icon.");
                 TestAssert.True(
-                    form.ClientSize.Width >= 1040,
-                    "Client width must be >= 1040, actual " + form.ClientSize + ".");
-                TestAssert.True(
                     form.ClientSize.Height <= 740,
                     "Client height must be <= 740, actual " + form.ClientSize + ".");
                 TestAssert.True(
                     form.ClientSize.Width > form.ClientSize.Height,
                     "Window must be wider than tall, actual " + form.ClientSize + ".");
+                TestAssert.True(
+                    form.MinimumSize.Width >= 1040,
+                    "Minimum width must be >= 1040, actual " + form.MinimumSize + ".");
                 TestAssert.True(
                     form.MinimumSize.Height <= 620,
                     "Minimum height must be <= 620, actual " + form.MinimumSize + ".");
