@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  release:
+    types: [published]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Build
+        run: msbuild AorusControl.sln /m /p:Configuration=Release /p:Platform=x64 /p:RestorePackages=false
+
+      - name: Test
+        run: .\tests\AorusControl.Tests\bin\x64\Release\AorusControl.Tests.exe
+
+      - name: Fail if Gigabyte/CPUOC dll is next to the app
+        shell: pwsh
+        run: |
+          $dir = "src\AorusControl\bin\x64\Release"
+          $hits = Get-ChildItem -LiteralPath $dir -File -Filter *.dll |
+            Where-Object { $_.Name -match '(?i)gigabyte|cpuoc' }
+          if ($hits) {
+            $hits | ForEach-Object { Write-Host $_.FullName }
+            throw "Gigabyte/CPUOC dll must not appear next to AorusControl.exe"
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AorusControl
+          path: src/AorusControl/bin/x64/Release/AorusControl.exe
+
+      - name: Attach exe to GitHub Release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: src/AorusControl/bin/x64/Release/AorusControl.exe

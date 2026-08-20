@@ -1,0 +1,21 @@
+# Visual Studio / MSBuild
+.vs/
+.idea/
+[Bb]in/
+[Oo]bj/
+TestResults/
+artifacts/
+packages/
+*.user
+*.suo
+*.log
+*.tmp
+
+# Local reverse-engineering evidence and patched GCC binaries.
+# Keep these files on this machine, but do not publish them from this repository.
+docs/
+work/
+outputs/
+.superpowers/
+TODO.md
+AGENTS.md
