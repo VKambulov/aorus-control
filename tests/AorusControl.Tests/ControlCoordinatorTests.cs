@@ -1489,6 +1489,9 @@ namespace AorusControl.Tests
             {
                 form.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
                 form.Location = new System.Drawing.Point(0, 0);
+                TestAssert.True(
+                    form.MinimumSize.Width >= 1040,
+                    "Minimum width must be >= 1040, actual " + form.MinimumSize + ".");
                 form.Show();
                 System.Windows.Forms.Application.DoEvents();
                 TestAssert.Equal(true, form.RetryVisible);
@@ -1500,9 +1503,6 @@ namespace AorusControl.Tests
                 TestAssert.True(
                     form.ClientSize.Width > form.ClientSize.Height,
                     "Window must be wider than tall, actual " + form.ClientSize + ".");
-                TestAssert.True(
-                    form.MinimumSize.Width >= 1040,
-                    "Minimum width must be >= 1040, actual " + form.MinimumSize + ".");
                 TestAssert.True(
                     form.MinimumSize.Height <= 620,
                     "Minimum height must be <= 620, actual " + form.MinimumSize + ".");
