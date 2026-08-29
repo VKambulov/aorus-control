@@ -255,8 +255,7 @@ namespace AorusControl
         private static void StartNormal(string[] arguments)
         {
             var startHidden = arguments != null
-                && arguments.Length == 1
-                && string.Equals(arguments[0], "--autostart", StringComparison.Ordinal);
+                && Array.Exists(arguments, argument => string.Equals(argument, "--autostart", StringComparison.Ordinal));
             bool ownsMutex;
             using (var mutex = new Mutex(true, InstanceMutexName, out ownsMutex))
             {

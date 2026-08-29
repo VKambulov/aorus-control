@@ -1301,6 +1301,8 @@ namespace AorusControl.Tests
             TestAssert.Equal(ProgramMode.Normal, AorusControl.Program.ParseArguments(new[] { "--autostart" }));
             TestAssert.Equal(true, TrayApplicationContext.ShouldShowMainWindow(false));
             TestAssert.Equal(false, TrayApplicationContext.ShouldShowMainWindow(true));
+            TestAssert.Equal(true, TrayApplicationContext.ShouldBindContextMainForm(false));
+            TestAssert.Equal(false, TrayApplicationContext.ShouldBindContextMainForm(true));
 
             var startInfo = ThrottleStopLaunch.CreateStartInfo(exe);
             TestAssert.Equal(System.Diagnostics.ProcessWindowStyle.Minimized, startInfo.WindowStyle);

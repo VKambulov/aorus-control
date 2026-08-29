@@ -101,7 +101,10 @@ namespace AorusControl
             _restore = restore;
             _automaticRestoreEnabled = automaticRestoreEnabled;
             _lastPowerLineStatus = SystemInformation.PowerStatus.PowerLineStatus;
-            MainForm = form;
+            if (ShouldBindContextMainForm(startHidden))
+            {
+                MainForm = form;
+            }
 
             var menu = new ContextMenuStrip();
             menu.Items.Add(MenuItem(OpenLabel, (sender, args) => _form.ShowFromTray()));
@@ -362,6 +365,11 @@ namespace AorusControl
         }
 
         internal static bool ShouldShowMainWindow(bool startHidden)
+        {
+            return !startHidden;
+        }
+
+        internal static bool ShouldBindContextMainForm(bool startHidden)
         {
             return !startHidden;
         }
