@@ -32,9 +32,9 @@ namespace AorusControl.Hardware
             return ApplyAsync(mode, dynamicSnapshot).GetAwaiter().GetResult();
         }
 
-        internal async Task<FanApplyResult> ApplyAsync(FanMode mode, FanTableSnapshot dynamicSnapshot)
+        internal async Task<FanApplyResult> ApplyAsync(FanMode mode, FanTableSnapshot dynamicSnapshot, bool nvThermalAvailable = true)
         {
-            var progress = new FanApplyProgress();
+            var progress = new FanApplyProgress { NvThermalAvailable = nvThermalAvailable };
             try
             {
                 switch (mode)
@@ -232,6 +232,11 @@ namespace AorusControl.Hardware
         {
             try
             {
+                if (!progress.NvThermalAvailable)
+                {
+                    progress.NvThermalError = UiLanguage.Pick("Метод WMI недоступен.", "WMI method unavailable.");
+                    return;
+                }
                 await ApplyBooleanAsync("SetNvThermalTarget", data, progress).ConfigureAwait(false);
             }
             catch (Exception exception)
@@ -282,6 +287,7 @@ namespace AorusControl.Hardware
         {
             internal bool AnyWriteOccurred;
             internal int WritesCompleted;
+            internal bool NvThermalAvailable;
             internal string NvThermalError;
         }
 

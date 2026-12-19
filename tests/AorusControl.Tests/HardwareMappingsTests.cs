@@ -969,6 +969,11 @@ namespace AorusControl.Tests
             TestAssert.True(!policy.AnyVendorWriteAvailable, "An unsupported model must block every vendor write.");
 
             supported = SupportedDiscovery();
+            supported.WmiSetMethods.Remove("SetNvThermalTarget");
+            policy = AorusControl.Hardware.DeviceDiscovery.EvaluatePolicy(supported);
+            TestAssert.True(policy.FansWriteAvailable, "Missing optional GPU target must not block fans.");
+
+            supported = SupportedDiscovery();
             supported.WmiSetMethods.Remove("SetFixedFanSpeed");
             policy = AorusControl.Hardware.DeviceDiscovery.EvaluatePolicy(supported);
             TestAssert.True(!policy.FansWriteAvailable && policy.ChargeWriteAvailable && policy.DynamicBoostWriteAvailable, "A missing fan method must disable only fans.");
@@ -1654,6 +1659,27 @@ namespace AorusControl.Tests
                 TestAssert.Equal(bytes[index * 2 + 1], (byte)write.Arguments["Value"]);
             }
 
+            foreach (var available in new[] { false, true })
+            {
+                var indices = new System.Collections.Generic.List<byte>();
+                var attempts = 0;
+                var probe = new AorusControl.Hardware.FanController((method, args) =>
+                {
+                    if (method == "SetNvThermalTarget")
+                    {
+                        attempts++;
+                        throw new InvalidOperationException("Общий сбой.");
+                    }
+                    if (method == "SetFanIndexValue") indices.Add((byte)args["Index"]);
+                    return Task.FromResult(0);
+                }, duration => { });
+                var applied = probe.ApplyAsync(AorusControl.FanMode.DynamicCustom, snapshot, available).GetAwaiter().GetResult();
+                TestAssert.True(applied.Succeeded && !string.IsNullOrWhiteSpace(applied.Error), "Keep the curve and diagnostic.");
+                TestAssert.Equal(available ? 1 : 0, attempts);
+                TestAssert.Equal(18, applied.WritesCompleted);
+                TestAssert.Equal(15, indices.Count);
+                for (byte i = 0; i < 15; i++) TestAssert.Equal(i, indices[i]);
+            }
             TestAssert.Equal(15, delays.Count);
             TestAssert.True(delays.All(value => value == TimeSpan.FromMilliseconds(50)), "Every dynamic point must use a 50 ms delay.");
         }
@@ -1722,6 +1748,15 @@ namespace AorusControl.Tests
             var result = fan.Apply(AorusControl.FanMode.Turbo, null);
             TestAssert.True(result.Succeeded, "Turbo must continue after SetNvThermalTarget failure.");
             TestAssert.Equal("nv thermal failed", result.Error);
+            var withoutTarget = new System.Collections.Generic.List<string>();
+            var limited = new AorusControl.Hardware.FanController((method, arguments) =>
+            {
+                withoutTarget.Add(method);
+                return Task.FromResult(0);
+            }, duration => { });
+            var quiet = limited.ApplyAsync(AorusControl.FanMode.Quiet, null, false).GetAwaiter().GetResult();
+            TestAssert.True(quiet.Succeeded && !string.IsNullOrWhiteSpace(quiet.Error), "Optional target unavailable.");
+            TestAssert.Equal("SetFixedFanStatus,SetStepFanStatus,SetAutoFanStatus", string.Join(",", withoutTarget));
             TestAssert.Equal(5, result.WritesCompleted);
             TestAssert.Equal(6, writes.Count);
             TestAssert.Equal("SetAutoFanStatus", writes[0]);
@@ -1806,6 +1841,30 @@ namespace AorusControl.Tests
                 Delay = duration => delays.Add(duration)
             };
 
+            var checks = 0;
+            var thermalCalls = 0;
+            var fanSteps = 0;
+            var optional = new AorusControl.CanaryRunner.Dependencies
+            {
+                Discover = () =>
+                {
+                    var current = SupportedDiscovery();
+                    if (++checks > 1) current.WmiSetMethods.Remove("SetNvThermalTarget");
+                    return current;
+                },
+                FanController = new AorusControl.Hardware.FanController((method, args) =>
+                {
+                    if (method == "SetNvThermalTarget") thermalCalls++;
+                    if (method == "SetAutoFanStatus") fanSteps++;
+                    return Task.FromResult(0);
+                }, duration => { }),
+                WriteLog = (operation, detail, duration, errorCode) => null,
+                Delay = duration => { }
+            };
+            TestAssert.Equal(0, AorusControl.CanaryRunner.Run(AorusControl.CanaryScenario.FanQuietCycle, optional));
+            TestAssert.Equal(2, checks);
+            TestAssert.Equal(2, fanSteps);
+            TestAssert.Equal(1, thermalCalls);
             TestAssert.Equal(0, AorusControl.CanaryRunner.Run(AorusControl.CanaryScenario.FanNormal, dependencies));
             TestAssert.Equal(1, modes.Count);
             TestAssert.Equal(AorusControl.FanMode.Normal, modes[0]);
@@ -3412,9 +3471,10 @@ namespace AorusControl.Tests
 
         private static void DeleteTempDirectory(string directory)
         {
-            if (Directory.Exists(directory))
+            for (int retry = 0; Directory.Exists(directory); retry++)
             {
-                Directory.Delete(directory, true);
+                try { Directory.Delete(directory, true); }
+                catch (IOException) when (retry < 4) { System.Threading.Thread.Sleep(50); }
             }
         }
     }

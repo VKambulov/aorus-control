@@ -1,0 +1,22 @@
+name: Feature request / Предложение
+description: Suggest a change / Предложить улучшение
+title: "[Idea] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or Russian. Do not share private data or vendor files.
+        Можно по-русски. Не публикуйте личные данные или файлы производителя.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem should this solve? / Какую задачу нужно решить?
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected behavior / Желаемое поведение
+      description: Include the model and any safety considerations. / Укажите модель и возможные риски.
+    validations:
+      required: true

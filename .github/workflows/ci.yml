@@ -6,40 +6,56 @@ on:
   release:
     types: [published]
 
+permissions:
+  contents: read
+
 jobs:
   build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build
+        run: msbuild AorusControl.sln /m /p:Configuration=Release /p:Platform=x64 /p:RestorePackages=false
+      - name: Test without hardware
+        run: .\tests\AorusControl.Tests\bin\x64\Release\AorusControl.Tests.exe
+      - name: Stage tested binary and compute SHA-256
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: ./scripts/package.ps1 -Tag "$env:RELEASE_TAG"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AorusControl
+          if-no-files-found: error
+          path: |
+            artifacts/release/AorusControl.exe
+            artifacts/release/SHA256SUMS.txt
+
+  release:
+    needs: build
+    if: github.event_name == 'release'
     runs-on: windows-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: microsoft/setup-msbuild@v2
-
-      - name: Build
-        run: msbuild AorusControl.sln /m /p:Configuration=Release /p:Platform=x64 /p:RestorePackages=false
-
-      - name: Test
-        run: .\tests\AorusControl.Tests\bin\x64\Release\AorusControl.Tests.exe
-
-      - name: Fail if Gigabyte/CPUOC dll is next to the app
-        shell: pwsh
-        run: |
-          $dir = "src\AorusControl\bin\x64\Release"
-          $hits = Get-ChildItem -LiteralPath $dir -File -Filter *.dll |
-            Where-Object { $_.Name -match '(?i)gigabyte|cpuoc' }
-          if ($hits) {
-            $hits | ForEach-Object { Write-Host $_.FullName }
-            throw "Gigabyte/CPUOC dll must not appear next to AorusControl.exe"
-          }
-
-      - uses: actions/upload-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           name: AorusControl
-          path: src/AorusControl/bin/x64/Release/AorusControl.exe
-
-      - name: Attach exe to GitHub Release
-        if: github.event_name == 'release'
-        uses: softprops/action-gh-release@v2
-        with:
-          files: src/AorusControl/bin/x64/Release/AorusControl.exe
+          path: release
+      - name: Verify release download
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash ./release/AorusControl.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ((Get-Content ./release/SHA256SUMS.txt -Raw).Trim() -cne "$hash  AorusControl.exe") {
+            throw 'SHA-256 mismatch'
+          }
+      - name: Attach verified files to the existing release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$env:RELEASE_TAG" ./release/AorusControl.exe ./release/SHA256SUMS.txt

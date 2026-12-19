@@ -1252,11 +1252,21 @@ namespace AorusControl.Tests
 
         private static Task ElevatedAutostartUsesHighestPrivilegesLogonTask()
         {
-            const string exe = @"D:\Apps\AorusControl.exe";
-            var create = Autostart.BuildCreateArguments(exe);
-            TestAssert.Equal(true, create.IndexOf("/SC ONLOGON", StringComparison.OrdinalIgnoreCase) >= 0);
-            TestAssert.Equal(true, create.IndexOf("/RL HIGHEST", StringComparison.OrdinalIgnoreCase) >= 0);
-            TestAssert.Equal(true, create.IndexOf(exe, StringComparison.Ordinal) >= 0);
+            const string exe = @"D:\My Apps & Tools\AorusControl.exe";
+            const string sid = "S-1-5-21-1-2-3-1001";
+            var taskXml = new System.Xml.XmlDocument();
+            taskXml.LoadXml(Autostart.BuildTaskXml(exe, sid));
+            var ns = new System.Xml.XmlNamespaceManager(taskXml.NameTable);
+            ns.AddNamespace("t", "http://schemas.microsoft.com/windows/2004/02/mit/task");
+            var root = taskXml.DocumentElement;
+            TestAssert.Equal("false", root.SelectSingleNode("t:Settings/t:DisallowStartIfOnBatteries", ns).InnerText);
+            TestAssert.Equal("false", root.SelectSingleNode("t:Settings/t:StopIfGoingOnBatteries", ns).InnerText);
+            TestAssert.Equal(1, root.SelectNodes("t:Triggers/t:LogonTrigger", ns).Count);
+            TestAssert.Equal("HighestAvailable", root.SelectSingleNode("t:Principals/t:Principal/t:RunLevel", ns).InnerText);
+            TestAssert.Equal("InteractiveToken", root.SelectSingleNode("t:Principals/t:Principal/t:LogonType", ns).InnerText);
+            TestAssert.Equal(sid, root.SelectSingleNode("t:Principals/t:Principal/t:UserId", ns).InnerText);
+            TestAssert.Equal(exe, root.SelectSingleNode("t:Actions/t:Exec/t:Command", ns).InnerText);
+            TestAssert.Equal("--autostart", root.SelectSingleNode("t:Actions/t:Exec/t:Arguments", ns).InnerText);
 
             var run = true;
             var task = false;
@@ -1292,10 +1302,10 @@ namespace AorusControl.Tests
         private static Task AutostartHidesWindowAndMinimizesThrottleStop()
         {
             const string exe = @"D:\Apps\AorusControl.exe";
-            var create = Autostart.BuildCreateArguments(exe);
+            var create = Autostart.BuildTaskXml(exe, "S-1-5-21-1-2-3-1001");
             TestAssert.Equal(true, create.IndexOf("--autostart", StringComparison.Ordinal) >= 0);
-            TestAssert.Equal(true, create.IndexOf("/SC ONLOGON", StringComparison.OrdinalIgnoreCase) >= 0);
-            TestAssert.Equal(true, create.IndexOf("/RL HIGHEST", StringComparison.OrdinalIgnoreCase) >= 0);
+            TestAssert.Equal(true, create.IndexOf("<LogonTrigger", StringComparison.OrdinalIgnoreCase) >= 0);
+            TestAssert.Equal(true, create.IndexOf("<RunLevel>HighestAvailable</RunLevel>", StringComparison.OrdinalIgnoreCase) >= 0);
             TestAssert.Equal(true, create.IndexOf(exe, StringComparison.Ordinal) >= 0);
 
             TestAssert.Equal(ProgramMode.Normal, AorusControl.Program.ParseArguments(new[] { "--autostart" }));
@@ -1870,6 +1880,7 @@ namespace AorusControl.Tests
                 AssertStatusTileBlockCentered(statusCard, "CPU", "66°", "загрузка 2%");
                 AssertStatusTileBlockCentered(statusCard, "GPU", "71°", "загрузка 18%");
                 AssertStatusTileBlockCentered(statusCard, "Вентиляторы", "34%", "2100 об/мин");
+                AssertStatusTileBlockCentered(statusCard, "ОЗУ", "12,3 ГБ", "загрузка 38%");
 
                 form.Hide();
             }
@@ -1973,8 +1984,8 @@ namespace AorusControl.Tests
 
             TestAssert.True(tile != null, "Missing status tile " + name + ".");
             TestAssert.True(
-                tile.Width >= statusCard.Width / 4,
-                name + " tile must fill its third, tile.Width=" + tile.Width + " statusCard.Width=" + statusCard.Width + ".");
+                statusCard.ColumnCount == 4 && tile.Width >= (statusCard.DisplayRectangle.Width / 4) - tile.Margin.Horizontal - 1,
+                name + " tile must fill its quarter, tile.Width=" + tile.Width + " statusCard.Width=" + statusCard.Width + ".");
 
             var labels = new List<Label>();
             CollectLabels(tile, labels);

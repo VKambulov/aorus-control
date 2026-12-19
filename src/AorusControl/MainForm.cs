@@ -39,22 +39,22 @@ namespace AorusControl
             return new UiCapabilities
             {
                 ProfilesAvailable = false,
-                ProfilesReason = "Профили недоступны: CPUOC не используется, выбран ThrottleStop.",
+                ProfilesReason = UiLanguage.Pick("Профили недоступны: CPUOC не используется, выбран ThrottleStop.", "Profiles unavailable: using ThrottleStop instead of CPUOC."),
                 FansAvailable = policy.FansWriteAvailable,
-                FansReason = policy.FansWriteAvailable ? null : (conflict ?? "WMI вентиляторов недоступен."),
+                FansReason = policy.FansWriteAvailable ? null : (conflict ?? UiLanguage.Pick("WMI вентиляторов недоступен.", "Fan WMI unavailable.")),
                 PowerAvailable = false,
-                PowerReason = "GCC overlay не используется; выбран план питания Windows.",
+                PowerReason = UiLanguage.Pick("GCC overlay не используется; выбран план питания Windows.", "Using a Windows power plan instead of the GCC overlay."),
                 DynamicBoostAvailable = policy.DynamicBoostWriteAvailable,
-                DynamicBoostReason = policy.DynamicBoostWriteAvailable ? null : (conflict ?? "WMI Dynamic Boost недоступен."),
+                DynamicBoostReason = policy.DynamicBoostWriteAvailable ? null : (conflict ?? UiLanguage.Pick("WMI Dynamic Boost недоступен.", "Dynamic Boost WMI unavailable.")),
                 PowerPlanAvailable = true,
                 ChargeAvailable = policy.ChargeWriteAvailable,
-                ChargeReason = policy.ChargeWriteAvailable ? null : (conflict ?? "WMI зарядки недоступен."),
+                ChargeReason = policy.ChargeWriteAvailable ? null : (conflict ?? UiLanguage.Pick("WMI зарядки недоступен.", "Charging WMI unavailable.")),
                 KeyboardAvailable = policy.KeyboardWriteAvailable,
-                KeyboardReason = policy.KeyboardWriteAvailable ? null : (conflict ?? "Подходящая клавиатура не обнаружена однозначно."),
+                KeyboardReason = policy.KeyboardWriteAvailable ? null : (conflict ?? UiLanguage.Pick("Подходящая клавиатура не обнаружена однозначно.", "Could not uniquely identify a compatible keyboard.")),
                 RearAvailable = policy.RearWriteAvailable,
-                RearReason = policy.RearWriteAvailable ? null : (conflict ?? "Подходящая задняя панель не обнаружена однозначно."),
+                RearReason = policy.RearWriteAvailable ? null : (conflict ?? UiLanguage.Pick("Подходящая задняя панель не обнаружена однозначно.", "Could not uniquely identify a compatible rear light.")),
                 IdleAvailable = policy.KeyboardWriteAvailable,
-                IdleReason = policy.KeyboardWriteAvailable ? null : (conflict ?? "Подходящая клавиатура не обнаружена однозначно."),
+                IdleReason = policy.KeyboardWriteAvailable ? null : (conflict ?? UiLanguage.Pick("Подходящая клавиатура не обнаружена однозначно.", "Could not uniquely identify a compatible keyboard.")),
                 DynamicVisible = settings.FanTable != null
             };
         }
@@ -81,22 +81,22 @@ namespace AorusControl
         {
             if ((processes & ProcessProbeState.GccRunning) != 0 && (processes & ProcessProbeState.OpenRgbRunning) != 0)
             {
-                return "Запущены GCC и OpenRGB. Закройте их и повторите проверку.";
+                return UiLanguage.Pick("Запущены GCC и OpenRGB. Закройте их и повторите проверку.", "Close GCC and OpenRGB, then check again.");
             }
 
             if ((processes & ProcessProbeState.GccRunning) != 0)
             {
-                return "Запущен GCC. Закройте его и повторите проверку.";
+                return UiLanguage.Pick("Запущен GCC. Закройте его и повторите проверку.", "Close GCC, then check again.");
             }
 
             if ((processes & ProcessProbeState.OpenRgbRunning) != 0)
             {
-                return "Запущен OpenRGB. Закройте его и повторите проверку.";
+                return UiLanguage.Pick("Запущен OpenRGB. Закройте его и повторите проверку.", "Close OpenRGB, then check again.");
             }
 
             if ((processes & ProcessProbeState.Unknown) != 0)
             {
-                return "Не удалось проверить конфликтующие процессы.";
+                return UiLanguage.Pick("Не удалось проверить конфликтующие процессы.", "Could not check for conflicting processes.");
             }
 
             return null;
@@ -168,11 +168,23 @@ namespace AorusControl
             _idleTimer.Start();
             _telemetryTimer = new Timer { Interval = TelemetryDisplay.PollIntervalMs };
             _telemetryTimer.Tick += TelemetryTimerTick;
-            if (_coordinator.ReadTelemetry != null)
-            {
-                _telemetryTimer.Start();
-                TelemetryTimerTick(this, EventArgs.Empty);
-            }
+            VisibleChanged += UpdateTelemetrySchedule;
+            Resize += UpdateTelemetrySchedule;
+            UpdateTelemetrySchedule(this, EventArgs.Empty);
+        }
+
+        internal static bool ShouldPoll(bool visible, FormWindowState state)
+        {
+            return visible && state != FormWindowState.Minimized;
+        }
+
+        private void UpdateTelemetrySchedule(object sender, EventArgs args)
+        {
+            if (_coordinator.ReadTelemetry == null || IsDisposed || Disposing) return;
+            bool active = ShouldPoll(Visible, WindowState);
+            if (active == _telemetryTimer.Enabled) return;
+            _telemetryTimer.Enabled = active;
+            if (active) TelemetryTimerTick(this, EventArgs.Empty);
         }
 
         private void ApplyControlHints()
@@ -187,19 +199,19 @@ namespace AorusControl
             HintButtons(powerPlanButtons, tag => PowerPlanHint((PowerPlanMode)tag));
             HintButtons(chargeButtons, tag => ChargeLimitHint((ChargeLimit)tag));
             HintButtons(dynamicBoostButtons, tag => (bool)tag
-                ? "Включить: видеокарта может брать больше мощности, если не жарко."
-                : "Выключить Dynamic Boost.");
-            HintButtons(keyboardEnableButtons, tag => (bool)tag ? "Включить белую подсветку клавиатуры." : "Выключить подсветку клавиатуры.");
+                ? UiLanguage.Pick("Включить: видеокарта может брать больше мощности, если не жарко.", "Allow the GPU to draw extra power when temperatures permit.")
+                : UiLanguage.Pick("Выключить Dynamic Boost.", "Disable Dynamic Boost."));
+            HintButtons(keyboardEnableButtons, tag => (bool)tag ? UiLanguage.Pick("Включить белую подсветку клавиатуры.", "Enable white keyboard lighting.") : UiLanguage.Pick("Выключить подсветку клавиатуры.", "Turn off keyboard lighting."));
             HintButtons(keyboardIdleButtons, tag => (bool)tag
-                ? "Через минуту без нажатий клавиш подсветка гаснет."
-                : "Не гасить клавиатуру по бездействию.");
-            HintButtons(rearEnableButtons, tag => (bool)tag ? "Включить белую полосу сзади." : "Выключить заднюю подсветку.");
-            _hints.SetToolTip(keyboardBrightnessDown, "Сделать клавиатуру темнее на 10%.");
-            _hints.SetToolTip(keyboardBrightnessUp, "Сделать клавиатуру ярче на 10%.");
-            _hints.SetToolTip(rearBrightnessDown, "Сделать заднюю подсветку темнее на 10%.");
-            _hints.SetToolTip(rearBrightnessUp, "Сделать заднюю подсветку ярче на 10%.");
-            _hints.SetToolTip(retryButton, "Снова проверить оборудование.");
-            _hints.SetToolTip(settingsButton, "Настройки.");
+                ? UiLanguage.Pick("Через минуту без нажатий клавиш подсветка гаснет.", "Turn off lighting after one minute without keypresses.")
+                : UiLanguage.Pick("Не гасить клавиатуру по бездействию.", "Keep the keyboard lit when idle."));
+            HintButtons(rearEnableButtons, tag => (bool)tag ? UiLanguage.Pick("Включить белую полосу сзади.", "Turn on the white rear light.") : UiLanguage.Pick("Выключить заднюю подсветку.", "Turn off the rear light."));
+            _hints.SetToolTip(keyboardBrightnessDown, UiLanguage.Pick("Сделать клавиатуру темнее на 10%.", "Dim the keyboard by 10%."));
+            _hints.SetToolTip(keyboardBrightnessUp, UiLanguage.Pick("Сделать клавиатуру ярче на 10%.", "Brighten the keyboard by 10%."));
+            _hints.SetToolTip(rearBrightnessDown, UiLanguage.Pick("Сделать заднюю подсветку темнее на 10%.", "Dim the rear light by 10%."));
+            _hints.SetToolTip(rearBrightnessUp, UiLanguage.Pick("Сделать заднюю подсветку ярче на 10%.", "Brighten the rear light by 10%."));
+            _hints.SetToolTip(retryButton, UiLanguage.Pick("Снова проверить оборудование.", "Check hardware again."));
+            _hints.SetToolTip(settingsButton, UiLanguage.Pick("Настройки.", "Settings."));
         }
 
         private void HintButtons(Control parent, Func<object, string> describe)
@@ -602,7 +614,7 @@ namespace AorusControl
             }
 
             throw new InvalidOperationException(
-                "Missing " + (on ? "Вкл" : "Выкл") + " in " + parent.AccessibleName + ".");
+                "Missing " + (on ? UiLanguage.Pick("Вкл", "On") : UiLanguage.Pick("Выкл", "Off")) + " in " + parent.AccessibleName + ".");
         }
 
         private void AssertChoiceTextMiddle()
@@ -763,6 +775,8 @@ namespace AorusControl
             _idleTimer.Stop();
             _idleTimer.Tick -= IdleTimerTick;
             _idleTimer.Dispose();
+            VisibleChanged -= UpdateTelemetrySchedule;
+            Resize -= UpdateTelemetrySchedule;
             _telemetryTimer.Stop();
             _telemetryTimer.Tick -= TelemetryTimerTick;
             _telemetryTimer.Dispose();
@@ -1004,7 +1018,8 @@ namespace AorusControl
 
         private async void TelemetryTimerTick(object sender, EventArgs e)
         {
-            if (_telemetryBusy || _coordinator.ReadTelemetry == null || IsDisposed)
+            if (!_telemetryTimer.Enabled || !ShouldPoll(Visible, WindowState) ||
+                _telemetryBusy || _coordinator.ReadTelemetry == null || IsDisposed)
             {
                 return;
             }
@@ -1013,14 +1028,14 @@ namespace AorusControl
             try
             {
                 var reading = await Task.Run(() => _coordinator.ReadTelemetry()).ConfigureAwait(true);
-                if (!IsDisposed)
+                if (!IsDisposed && !Disposing && IsHandleCreated && !InvokeRequired && _telemetryTimer.Enabled)
                 {
                     ApplyTelemetry(reading);
                 }
             }
             catch
             {
-                if (!IsDisposed)
+                if (!IsDisposed && !Disposing && IsHandleCreated && !InvokeRequired && _telemetryTimer.Enabled)
                 {
                     ApplyTelemetry(null);
                 }
@@ -1040,10 +1055,13 @@ namespace AorusControl
             gpuLoadValue.Text = TelemetryDisplay.FormatLoad(reading.GpuLoad);
             fanPercentValue.Text = TelemetryDisplay.FormatFanPercent(reading.CpuDutyPercent, reading.GpuDutyPercent);
             fanRpmValue.Text = TelemetryDisplay.FormatFanRpm(reading.CpuRpm, reading.GpuRpm);
+            memoryValue.Text = reading.MemoryUsed ?? "—";
+            memoryLoadValue.Text = TelemetryDisplay.FormatLoad(reading.MemoryLoad);
             statusCard.AccessibleDescription =
                 "CPU " + cpuTempValue.Text + ", " + cpuLoadValue.Text +
                 "; GPU " + gpuTempValue.Text + ", " + gpuLoadValue.Text +
-                "; вентиляторы " + fanPercentValue.Text + ", " + fanRpmValue.Text;
+                UiLanguage.Pick("; вентиляторы ", "; fans ") + fanPercentValue.Text + ", " + fanRpmValue.Text +
+                UiLanguage.Pick("; ОЗУ ", "; RAM ") + memoryValue.Text + ", " + memoryLoadValue.Text;
         }
 
         private async Task ApplyIdleAction(KeyboardIdleAction action)
@@ -1051,7 +1069,7 @@ namespace AorusControl
             var succeeded = await RunOperation(() => _coordinator.ApplyKeyboardIdleDim(action == KeyboardIdleAction.Dim)).ConfigureAwait(true);
             if (!succeeded)
             {
-                SetOverallStatus("Автоотключение клавиатуры не применено.", true);
+                SetOverallStatus(UiLanguage.Pick("Автоотключение клавиатуры не применено.", "Could not apply the keyboard idle timer."), true);
             }
         }
 
@@ -1157,7 +1175,7 @@ namespace AorusControl
             }
             catch (Exception exception)
             {
-                SetOverallStatus("Ошибка: " + exception.GetBaseException().Message, true);
+                SetOverallStatus(UiLanguage.Pick("Ошибка: ", "Error: ") + exception.GetBaseException().Message, true);
                 RefreshStates();
                 return false;
             }
@@ -1170,6 +1188,52 @@ namespace AorusControl
             {
                 handler(this, EventArgs.Empty);
             }
+        }
+
+        internal event Action<bool> ProfilesSaved;
+        internal void InvalidateRestore() { _coordinator.CancelRestore(); }
+        internal string RestoreNote { get { return _coordinator.RestoreNote; } }
+
+        internal void RefreshAfterRestore()
+        {
+            SetBrightnessDisplay(LightingZone.Keyboard, _settings.KeyboardBrightness);
+            SetBrightnessDisplay(LightingZone.Rear, _settings.RearBrightness);
+            RefreshStates();
+        }
+
+        private void ProfilesClick(object sender, EventArgs e)
+        {
+            var names = _dryRun ? new[] { UiLanguage.Pick("Не менять", "Keep current"), "1", "2", "3", "4" } : ThrottleStopProfiles.Names(_settings.ThrottleStopPath);
+            using (var dialog = new PowerProfilesForm(_settings, names, _dryRun))
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                if (_dryRun) { SetOverallStatus(UiLanguage.Pick("Выбор проверен, настройки не записаны.", "Selection checked. No settings written."), false); return; }
+                SaveProfiles(dialog.Selection, dialog.Resume, dialog.ApplyNow);
+            }
+        }
+
+        internal void SaveProfiles(PowerProfiles selection, bool resumeAfterSleep, bool applyNow)
+        {
+            if (_dryRun || _persistSettings == null) return;
+            var old = _settings.Profiles;
+            var resume = _settings.RestoreAfterSleep;
+            try
+            {
+                selection.Validate(_settings);
+                _settings.Profiles = selection;
+                _settings.RestoreAfterSleep = resumeAfterSleep;
+                PersistSettings();
+            }
+            catch (Exception ex)
+            {
+                _settings.Profiles = old;
+                _settings.RestoreAfterSleep = resume;
+                SetOverallStatus(UiLanguage.Pick("Не сохранено: ", "Not saved: ") + ex.GetBaseException().Message, true);
+                return;
+            }
+            InvalidateRestore();
+            SetOverallStatus(applyNow ? UiLanguage.Pick("Настройки сохранены. Проверяю оборудование…", "Settings saved. Checking hardware…") : UiLanguage.Pick("Сохранено до следующего применения.", "Saved for the next apply."), false);
+            ProfilesSaved?.Invoke(applyNow);
         }
 
         private void SettingsButtonClick(object sender, EventArgs e)
@@ -1201,9 +1265,18 @@ namespace AorusControl
                 return;
             }
 
-            _settings.LaunchThrottleStopOnStart = enable;
-            PersistSettings();
-            launchThrottleStopMenuItem.Checked = enable;
+            try
+            {
+                if (enable) using (ThrottleStopProfiles.OpenVerified(_settings.ThrottleStopPath)) { }
+                _settings.LaunchThrottleStopOnStart = enable;
+                PersistSettings();
+                launchThrottleStopMenuItem.Checked = enable;
+            }
+            catch (Exception ex)
+            {
+                _settings.LaunchThrottleStopOnStart = !enable;
+                SetOverallStatus(ex.GetBaseException().Message, true);
+            }
         }
 
         private void SettingsPickThrottleStopClick(object sender, EventArgs e)
@@ -1213,9 +1286,15 @@ namespace AorusControl
                 return;
             }
 
+            var oldPath = _settings.ThrottleStopPath;
             if (TryPickThrottleStopPath())
             {
-                PersistSettings();
+                try { PersistSettings(); }
+                catch (Exception ex)
+                {
+                    _settings.ThrottleStopPath = oldPath;
+                    SetOverallStatus(ex.GetBaseException().Message, true);
+                }
             }
         }
 
@@ -1239,10 +1318,16 @@ namespace AorusControl
 
                 if (!ThrottleStopLaunch.IsUsablePath(dialog.FileName))
                 {
-                    SetOverallStatus("Нужен файл ThrottleStop.exe.", true);
+                    SetOverallStatus(UiLanguage.Pick("Нужен файл ThrottleStop.exe.", "Select ThrottleStop.exe."), true);
                     return false;
                 }
 
+                try { using (ThrottleStopProfiles.OpenVerified(dialog.FileName)) { } }
+                catch (Exception ex)
+                {
+                    SetOverallStatus(ex.GetBaseException().Message, true);
+                    return false;
+                }
                 _settings.ThrottleStopPath = dialog.FileName;
                 return true;
             }
@@ -1287,7 +1372,8 @@ namespace AorusControl
         {
             if (_capabilities.FansAvailable)
             {
-                SetHint(fanStatus, FanStatusHint(_coordinator.Fan, _settings));
+                SetHint(fanStatus, FanStatusHint(_coordinator.Fan, _settings) +
+                    (_coordinator.NvThermalNote == null ? "" : Environment.NewLine + _coordinator.NvThermalNote));
             }
             else
             {
@@ -1296,12 +1382,12 @@ namespace AorusControl
 
             if (_capabilities.ChargeAvailable)
             {
-                SetHint(powerStatus, ChargeLimitHint(DisplayedCharge(_coordinator.Charge)));
+                SetHint(powerStatus, _coordinator.ChargeNote ?? ChargeLimitHint(DisplayedCharge(_coordinator.Charge)));
             }
             else if (_capabilities.PowerPlanAvailable)
             {
                 var plan = DisplayedPowerPlan(_coordinator.PowerPlan, _settings.PowerPlan.HasValue);
-                SetHint(powerStatus, plan == null ? "Выберите план Windows." : PowerPlanHint((PowerPlanMode)plan));
+                SetHint(powerStatus, plan == null ? UiLanguage.Pick("Выберите план Windows.", "Select a Windows power plan.") : PowerPlanHint((PowerPlanMode)plan));
             }
             else
             {
@@ -1321,11 +1407,11 @@ namespace AorusControl
                 : (_coordinator.Rear.HasConfirmed ? _coordinator.Rear.Confirmed.Enabled : _settings.RearLightEnabled));
             MarkChoiceButtons(keyboardIdleButtons, _settings.KeyboardIdleOffEnabled);
 
-            Render(keyboardStatus, "Клавиатура", _coordinator.Keyboard,
+            Render(keyboardStatus, UiLanguage.Pick("Клавиатура", "Keyboard"), _coordinator.Keyboard,
                 value => DescribeKeyboardStatus(value, _coordinator.KeyboardIdleDimmed),
                 _capabilities.KeyboardAvailable, _capabilities.KeyboardReason);
-            Render(rearStatus, "Задняя подсветка", _coordinator.Rear,
-                value => value == null ? "состояние не задано" : (value.Enabled ? "включена, " + value.Brightness + " %" : "выключена"),
+            Render(rearStatus, UiLanguage.Pick("Задняя подсветка", "Rear light"), _coordinator.Rear,
+                value => value == null ? UiLanguage.Pick("состояние не задано", "state unknown") : (value.Enabled ? UiLanguage.Pick("включена, ", "on, ") + value.Brightness + " %" : UiLanguage.Pick("выключена", "off")),
                 _capabilities.RearAvailable, _capabilities.RearReason);
             RenderOverallStatus();
         }
@@ -1370,7 +1456,7 @@ namespace AorusControl
                 case ApplyState.Confirmed:
                     return prefix;
                 case ApplyState.Partial:
-                    return prefix + ": " + (error ?? "частично применено");
+                    return prefix + ": " + (error ?? UiLanguage.Pick("частично применено", "partially applied"));
                 default:
                     return string.IsNullOrWhiteSpace(error) ? prefix : prefix + ": " + error;
             }
@@ -1477,7 +1563,7 @@ namespace AorusControl
 
             if (_settings.FanProfiles == null || _settings.FanProfiles.Count < FanProfiles.MaxCount)
             {
-                AddFanChoiceButton("+", "+", "Новый профиль кривой");
+                AddFanChoiceButton("+", "+", UiLanguage.Pick("Новый профиль кривой", "New fan curve"));
             }
 
             fanButtons.ResumeLayout(true);
@@ -1515,7 +1601,7 @@ namespace AorusControl
             if (selection != null)
             {
                 var profile = FanProfiles.Find(settings, selection);
-                return profile == null ? FanModeHint(FanMode.DynamicCustom) : "Своя кривая: " + profile.Name + ".";
+                return profile == null ? FanModeHint(FanMode.DynamicCustom) : UiLanguage.Pick("Своя кривая: ", "Custom curve: ") + profile.Name + ".";
             }
 
             var mode = DisplayedChoice(fan);
@@ -1527,15 +1613,15 @@ namespace AorusControl
             switch (mode)
             {
                 case FanMode.Quiet:
-                    return "Тихий";
+                    return UiLanguage.Pick("Тихий", "Quiet");
                 case FanMode.Normal:
-                    return "Обычный";
+                    return UiLanguage.Pick("Обычный", "Normal");
                 case FanMode.Gaming:
-                    return "Игра";
+                    return UiLanguage.Pick("Игра", "Gaming");
                 case FanMode.Turbo:
-                    return "Турбо";
+                    return UiLanguage.Pick("Турбо", "Turbo");
                 case FanMode.DynamicCustom:
-                    return "Пользовательский";
+                    return UiLanguage.Pick("Пользовательский", "Custom");
                 default:
                     return mode.ToString();
             }
@@ -1546,15 +1632,15 @@ namespace AorusControl
             switch (mode)
             {
                 case FanMode.Quiet:
-                    return "Тише и холоднее: вентиляторы почти не слышны.";
+                    return UiLanguage.Pick("Тише и холоднее: вентиляторы почти не слышны.", "Prioritize low fan noise.");
                 case FanMode.Normal:
-                    return "Обычный режим ноутбука.";
+                    return UiLanguage.Pick("Обычный режим ноутбука.", "Standard fan mode.");
                 case FanMode.Gaming:
-                    return "Громче: лучше держит температуру в играх.";
+                    return UiLanguage.Pick("Громче: лучше держит температуру в играх.", "More airflow for gaming.");
                 case FanMode.Turbo:
-                    return "Максимальные обороты, самый шумный.";
+                    return UiLanguage.Pick("Максимальные обороты, самый шумный.", "Maximum fan speed and noise.");
                 case FanMode.DynamicCustom:
-                    return "Твоя кривая, импортированная из GCC.";
+                    return UiLanguage.Pick("Твоя кривая, импортированная из GCC.", "Your custom fan curve.");
                 default:
                     return FanModeName(mode);
             }
@@ -1570,11 +1656,11 @@ namespace AorusControl
             switch (limit)
             {
                 case ChargeLimit.Full:
-                    return "Заряжать до 100%. Полный запас, батарея изнашивается быстрее.";
+                    return UiLanguage.Pick("Заряжать до 100%. Полный запас, батарея изнашивается быстрее.", "Charge to 100%. Longer runtime, more battery wear.");
                 case ChargeLimit.Balanced:
-                    return "Остановить заряд на 80%. Обычно лучший компромисс.";
+                    return UiLanguage.Pick("Остановить заряд на 80%. Обычно лучший компромисс.", "Stop at 80%. A balance between runtime and battery health.");
                 case ChargeLimit.Lifespan:
-                    return "Остановить заряд на 60%. Максимальный ресурс батареи.";
+                    return UiLanguage.Pick("Остановить заряд на 60%. Максимальный ресурс батареи.", "Stop at 60% to reduce time at high charge.");
                 default:
                     return ChargeLimitName(limit);
             }
@@ -1585,13 +1671,13 @@ namespace AorusControl
             switch (mode)
             {
                 case PowerPlanMode.PowerSaver:
-                    return "Экономия";
+                    return UiLanguage.Pick("Экономия", "Saver");
                 case PowerPlanMode.Balanced:
-                    return "Баланс";
+                    return UiLanguage.Pick("Баланс", "Balanced");
                 case PowerPlanMode.HighPerformance:
-                    return "Высокая";
+                    return UiLanguage.Pick("Высокая", "High");
                 case PowerPlanMode.UltimatePerformance:
-                    return "Максимум";
+                    return UiLanguage.Pick("Максимум", "Ultimate");
                 default:
                     return mode.ToString();
             }
@@ -1602,13 +1688,13 @@ namespace AorusControl
             switch (mode)
             {
                 case PowerPlanMode.PowerSaver:
-                    return "План Windows «Экономия энергии»: меньше мощность, тише и дольше от батареи.";
+                    return UiLanguage.Pick("План Windows «Экономия энергии»: меньше мощность, тише и дольше от батареи.", "Power saver: reduce power use and extend battery life.");
                 case PowerPlanMode.Balanced:
-                    return "План Windows «Сбалансированная»: обычная работа.";
+                    return UiLanguage.Pick("План Windows «Сбалансированная»: обычная работа.", "Balanced: everyday use.");
                 case PowerPlanMode.HighPerformance:
-                    return "План Windows «Высокая производительность».";
+                    return UiLanguage.Pick("План Windows «Высокая производительность».", "High performance power plan.");
                 case PowerPlanMode.UltimatePerformance:
-                    return "План Windows «Максимальная производительность»: минимум ограничений.";
+                    return UiLanguage.Pick("План Windows «Максимальная производительность»: минимум ограничений.", "Ultimate Performance power plan.");
                 default:
                     return PowerPlanShortName(mode);
             }
@@ -1616,7 +1702,7 @@ namespace AorusControl
 
         internal static string DynamicBoostName(bool enabled)
         {
-            return enabled ? "Вкл" : "Выкл";
+            return enabled ? UiLanguage.Pick("Вкл", "On") : UiLanguage.Pick("Выкл", "Off");
         }
 
         internal static object DisplayedPowerPlan(BlockState<PowerPlanMode> state, bool saved)
@@ -1641,7 +1727,7 @@ namespace AorusControl
                 return;
             }
 
-            label.Text = "Недоступно: " + (reason ?? "не пройдена проверка");
+            label.Text = UiLanguage.Pick("Недоступно: ", "Unavailable: ") + (reason ?? UiLanguage.Pick("не пройдена проверка", "check failed"));
             label.ForeColor = ThemeMuted;
             label.AccessibleDescription = label.Text;
         }
@@ -1698,7 +1784,7 @@ namespace AorusControl
                 StyleChoiceSurface(control, selected);
                 if (control.Enabled)
                 {
-                    control.AccessibleDescription = selected ? control.Text + ", выбран" : control.Text;
+                    control.AccessibleDescription = selected ? control.Text + UiLanguage.Pick(", выбран", ", selected") : control.Text;
                 }
             }
         }
@@ -1779,16 +1865,19 @@ namespace AorusControl
                 return;
             }
 
-            var summary = FirstBlockError() ?? (_noticeError ? _noticeText : null);
+            var danger = _noticeError || FirstBlockError() != null;
+            var warning = danger ? null : _coordinator.QuietWarning;
+            var summary = FirstBlockError() ?? (_noticeError ? _noticeText : warning);
             if (string.IsNullOrWhiteSpace(summary) && !string.IsNullOrWhiteSpace(_noticeText) &&
-                !string.Equals(_noticeText, "Проверка завершена.", StringComparison.Ordinal))
+                !string.Equals(_noticeText, UiLanguage.Pick("Проверка завершена.", "Check complete."), StringComparison.Ordinal))
             {
                 summary = _noticeText;
             }
 
             overallStatus.Text = summary ?? string.Empty;
-            overallStatus.ForeColor = (_noticeError || FirstBlockError() != null) ? ThemeDanger : ThemeMuted;
+            overallStatus.ForeColor = danger ? ThemeDanger : (warning != null ? ThemeAccent : ThemeMuted);
             overallStatus.AccessibleDescription = overallStatus.Text;
+            if (_hints != null) _hints.SetToolTip(overallStatus, overallStatus.Text);
         }
 
         private string FirstBlockError()
@@ -1843,17 +1932,17 @@ namespace AorusControl
         {
             if (value == null)
             {
-                return "состояние не задано";
+                return UiLanguage.Pick("состояние не задано", "state unknown");
             }
 
             if (!value.Enabled)
             {
-                return "выключена";
+                return UiLanguage.Pick("выключена", "off");
             }
 
             return idleDimmed
-                ? "включена, " + value.Brightness + " % — погашена по бездействию"
-                : "включена, " + value.Brightness + " %";
+                ? UiLanguage.Pick("включена, ", "on, ") + value.Brightness + UiLanguage.Pick(" % — погашена по бездействию", " % — off while idle")
+                : UiLanguage.Pick("включена, ", "on, ") + value.Brightness + " %";
         }
 
         internal static int StepBrightness(int current, int delta)
@@ -1868,13 +1957,13 @@ namespace AorusControl
             {
                 _keyboardBrightness = brightness;
                 keyboardBrightnessValue.Text = brightness + " %";
-                keyboardBrightnessValue.AccessibleDescription = "Яркость клавиатуры " + brightness + " %";
+                keyboardBrightnessValue.AccessibleDescription = UiLanguage.Pick("Яркость клавиатуры ", "Keyboard brightness ") + brightness + " %";
             }
             else
             {
                 _rearBrightness = brightness;
                 rearBrightnessValue.Text = brightness + " %";
-                rearBrightnessValue.AccessibleDescription = "Яркость задней подсветки " + brightness + " %";
+                rearBrightnessValue.AccessibleDescription = UiLanguage.Pick("Яркость задней подсветки ", "Rear light brightness ") + brightness + " %";
             }
 
             RefreshBrightnessButtons();

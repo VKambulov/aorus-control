@@ -2,6 +2,8 @@ using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.Management;
+using System.IO;
+using System.Runtime.InteropServices;
 using AorusControl.Hardware;
 
 namespace AorusControl
@@ -16,6 +18,8 @@ namespace AorusControl
         internal int? GpuDutyPercent { get; set; }
         internal int? CpuRpm { get; set; }
         internal int? GpuRpm { get; set; }
+        internal int? MemoryLoad { get; set; }
+        internal string MemoryUsed { get; set; }
     }
 
     internal static class TelemetryDisplay
@@ -69,7 +73,7 @@ namespace AorusControl
 
         internal static string FormatLoad(int? percent)
         {
-            return percent.HasValue ? "загрузка " + percent.Value.ToString(CultureInfo.InvariantCulture) + "%" : "—";
+            return percent.HasValue ? UiLanguage.Pick("загрузка ", "load ") + percent.Value.ToString(CultureInfo.InvariantCulture) + "%" : "—";
         }
 
         internal static string FormatFanPercent(int? cpuPercent, int? gpuPercent)
@@ -95,7 +99,7 @@ namespace AorusControl
                 return "—";
             }
 
-            return FormatRpmPart(cpuRpm) + " / " + FormatRpmPart(gpuRpm) + " об/мин";
+            return FormatRpmPart(cpuRpm) + " / " + FormatRpmPart(gpuRpm) + UiLanguage.Pick(" об/мин", " RPM");
         }
 
         internal static TelemetryReading Read(GigabyteWmi wmi)
@@ -112,7 +116,7 @@ namespace AorusControl
                 "getRpm2",
                 "GetCPUFanDuty",
                 "GetGPUFanDuty");
-            return new TelemetryReading
+            var reading = new TelemetryReading
             {
                 CpuTemperature = DecodeTemperature(data[0]),
                 GpuTemperature = DecodeTemperature(data[1]),
@@ -123,7 +127,25 @@ namespace AorusControl
                 CpuLoad = ReadCpuLoad(),
                 GpuLoad = ReadGpuLoad()
             };
+            var info = new MemoryStatus { Length = (uint)Marshal.SizeOf(typeof(MemoryStatus)) };
+            if (GlobalMemoryStatusEx(ref info) && info.Total >= info.Available && info.Load <= 100)
+            {
+                reading.MemoryLoad = (int)info.Load;
+                reading.MemoryUsed = ((info.Total - info.Available) / 1073741824.0).ToString("0.0", CultureInfo.CurrentCulture) + UiLanguage.Pick(" ГБ", " GB");
+            }
+            return reading;
         }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MemoryStatus
+        {
+            internal uint Length, Load;
+            internal ulong Total, Available, PageFile, FreePageFile, Virtual, FreeVirtual, FreeExtended;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GlobalMemoryStatusEx(ref MemoryStatus info);
 
         private static string FormatRpmPart(int? rpm)
         {
@@ -185,7 +207,7 @@ namespace AorusControl
             {
                 var start = new ProcessStartInfo
                 {
-                    FileName = "nvidia-smi",
+                    FileName = Path.Combine(Environment.SystemDirectory, "nvidia-smi.exe"),
                     Arguments = "--query-gpu=utilization.gpu --format=csv,noheader,nounits",
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
@@ -199,20 +221,8 @@ namespace AorusControl
                         return null;
                     }
 
-                    var text = process.StandardOutput.ReadToEnd();
-                    if (!process.WaitForExit(2000))
-                    {
-                        try
-                        {
-                            process.Kill();
-                        }
-                        catch
-                        {
-                        }
-
-                        return null;
-                    }
-
+                    var text = ProcessOutput.Read(process, 2000, out _);
+                    if (text == null || process.ExitCode != 0) return null;
                     int value;
                     if (int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value) &&
                         value >= 0 && value <= 100)

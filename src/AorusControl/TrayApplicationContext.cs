@@ -74,7 +74,7 @@ namespace AorusControl
         private readonly AppSettings _settings;
         private readonly Func<DiscoverySnapshot> _discover;
         private readonly Func<Task<bool>> _restore;
-        private readonly bool _automaticRestoreEnabled;
+        private bool _automaticRestoreEnabled;
         private readonly bool _dryRun;
         private readonly Icon _appIcon;
         private readonly NotifyIcon _notifyIcon;
@@ -83,6 +83,8 @@ namespace AorusControl
         private int _discoveryGeneration;
         private PowerLineStatus _lastPowerLineStatus;
         private bool _disposed;
+        private int _applyGeneration;
+        private int _profileRevision;
 
         internal TrayApplicationContext(
             MainForm form,
@@ -113,7 +115,7 @@ namespace AorusControl
             _reapplyItem.Enabled = CanReapplySaved(automaticRestoreEnabled, restore != null, dryRun);
             if (!_reapplyItem.Enabled)
             {
-                _reapplyItem.ToolTipText = "Недоступно до интегрированных аппаратных canary.";
+                _reapplyItem.ToolTipText = UiLanguage.Pick("Сначала сохраните настройки в меню «Питание и ThrottleStop».", "Save your settings in Power and ThrottleStop first.");
                 _reapplyItem.AccessibleDescription = _reapplyItem.ToolTipText;
             }
             menu.Items.Add(_reapplyItem);
@@ -139,6 +141,7 @@ namespace AorusControl
             _acDcTimer = new System.Windows.Forms.Timer { Interval = (int)LifecyclePolicy.AcDcDebounce.TotalMilliseconds };
             _acDcTimer.Tick += AcDcTimerTick;
             _form.RetryRequested += RetryRequested;
+            _form.ProfilesSaved += ProfilesSaved;
             _form.FormClosed += FormClosed;
 
             if (initialNotice != null)
@@ -162,11 +165,28 @@ namespace AorusControl
             }
         }
 
+        private void ProfilesSaved(bool applyNow)
+        {
+            if (_dryRun || _disposed || _restore == null) return;
+            _profileRevision++;
+            _applyGeneration++;
+            _acDcTimer.Stop();
+            _automaticRestoreEnabled = true;
+            _reapplyItem.Enabled = true;
+            _reapplyItem.ToolTipText = _reapplyItem.AccessibleDescription = string.Empty;
+            if (applyNow) BeginDiscovery(false, true, true);
+        }
+
+        internal static bool ShouldApplySnapshot(bool requested, bool enabled, int started, int current)
+        {
+            return requested && enabled && started == current;
+        }
+
         private void RetryRequested(object sender, EventArgs e)
         {
             if (_dryRun)
             {
-                _form.SetOverallStatus("DRY RUN: проверка оборудования не запускается", false);
+                _form.SetOverallStatus(UiLanguage.Pick("DRY RUN: проверка оборудования не запускается", "DRY RUN: hardware check disabled"), false);
                 return;
             }
 
@@ -191,9 +211,19 @@ namespace AorusControl
                 return;
             }
 
+            if (e.Mode == PowerModes.Suspend)
+            {
+                _form.InvalidateRestore();
+                _acDcTimer.Stop();
+                Interlocked.Increment(ref _discoveryGeneration);
+                return;
+            }
             if (e.Mode == PowerModes.Resume)
             {
-                BeginDiscovery(true, ShouldRestoreAfterDiscovery(_automaticRestoreEnabled, _dryRun), false);
+                _form.InvalidateRestore();
+                _acDcTimer.Stop();
+                _lastPowerLineStatus = SystemInformation.PowerStatus.PowerLineStatus;
+                BeginDiscovery(true, _settings.ResumeEnabled && ShouldRestoreAfterDiscovery(_automaticRestoreEnabled, _dryRun), false);
             }
             else if (e.Mode == PowerModes.StatusChange)
             {
@@ -202,6 +232,8 @@ namespace AorusControl
                 {
                     return;
                 }
+                _form.InvalidateRestore();
+                Interlocked.Increment(ref _discoveryGeneration);
                 _lastPowerLineStatus = current;
                 _acDcTimer.Stop();
                 _acDcTimer.Start();
@@ -221,6 +253,7 @@ namespace AorusControl
                 return;
             }
 
+            var revision = _profileRevision;
             var generation = Interlocked.Increment(ref _discoveryGeneration);
             var offsets = LifecyclePolicy.DiscoveryOffsets(resume);
             var clock = Stopwatch.StartNew();
@@ -244,7 +277,7 @@ namespace AorusControl
                     var remaining = LifecyclePolicy.RemainingWindow(clock.Elapsed);
                     if (remaining == TimeSpan.Zero)
                     {
-                        _form.SetOverallStatus("Проверка остановлена: истекло окно 15 секунд.", true);
+                        _form.SetOverallStatus(UiLanguage.Pick("Проверка остановлена: истекло окно 15 секунд.", "Hardware check timed out after 15 seconds."), true);
                         return;
                     }
 
@@ -252,14 +285,14 @@ namespace AorusControl
                     var completed = await Task.WhenAny(probe, Task.Delay(remaining)).ConfigureAwait(true);
                     if (completed != probe)
                     {
-                        _form.SetOverallStatus("Проверка остановлена: истекло окно 15 секунд.", true);
+                        _form.SetOverallStatus(UiLanguage.Pick("Проверка остановлена: истекло окно 15 секунд.", "Hardware check timed out after 15 seconds."), true);
                         return;
                     }
                     snapshot = await probe.ConfigureAwait(true);
                 }
                 catch (Exception exception)
                 {
-                    _form.SetOverallStatus("Проверка не выполнена: " + exception.GetBaseException().Message, true);
+                    _form.SetOverallStatus(UiLanguage.Pick("Проверка не выполнена: ", "Check failed: ") + exception.GetBaseException().Message, true);
                     continue;
                 }
 
@@ -270,17 +303,18 @@ namespace AorusControl
 
                 var capabilities = UiCapabilities.ForNormal(_settings, snapshot);
                 _form.ApplyCapabilities(capabilities);
-                var ready = string.Equals(snapshot.Model, DeviceDiscovery.SupportedModel, StringComparison.Ordinal) &&
-                    snapshot.Processes == ProcessProbeState.Clear &&
-                    snapshot.KeyboardEnumerationComplete && snapshot.RearEnumerationComplete;
+                var policy = DeviceDiscovery.EvaluatePolicy(snapshot);
+                bool allReady = policy.FansWriteAvailable && policy.ChargeWriteAvailable &&
+                    policy.DynamicBoostWriteAvailable && policy.KeyboardWriteAvailable && policy.RearWriteAvailable;
+                bool ready = allReady || (attempt == offsets.Count - 1 && policy.AnyVendorWriteAvailable);
                 if (!ready)
                 {
                     _form.SetOverallStatus(DescribeUnavailable(snapshot), true);
                     continue;
                 }
 
-                _form.SetOverallStatus("Проверка завершена.", false);
-                if (restoreAfter && _automaticRestoreEnabled && _restore != null)
+                if (_automaticRestoreEnabled && revision == _profileRevision) _form.SetOverallStatus(UiLanguage.Pick("Проверка завершена.", "Check complete."), false);
+                if (ShouldApplySnapshot(restoreAfter, _automaticRestoreEnabled, revision, _profileRevision) && _restore != null)
                 {
                     await Reapply().ConfigureAwait(true);
                 }
@@ -292,23 +326,30 @@ namespace AorusControl
         {
             if (!_automaticRestoreEnabled || _restore == null)
             {
-                _form.SetOverallStatus("Повторное применение недоступно до интегрированных canary.", true);
+                _form.SetOverallStatus(UiLanguage.Pick("Нет проверенных настроек для применения.", "No verified settings to apply."), true);
                 return;
             }
 
+            var generation = ++_applyGeneration;
             _reapplyItem.Enabled = false;
             try
             {
                 var succeeded = await _restore().ConfigureAwait(true);
-                _form.SetOverallStatus(succeeded ? "Сохранённые настройки применены." : "Настройки применены не полностью.", !succeeded);
+                if (_disposed || generation != _applyGeneration) return;
+                _form.RefreshAfterRestore();
+                var note = _form.RestoreNote ?? (succeeded ? UiLanguage.Pick("Сохранённые настройки применены.", "Saved settings applied.") : UiLanguage.Pick("Настройки применены не полностью.", "Some settings were not applied."));
+                _form.SetOverallStatus(note, !succeeded);
+                var caption = "AORUS · " + note;
+                _notifyIcon.Text = caption.Substring(0, Math.Min(63, caption.Length));
             }
             catch (Exception exception)
             {
-                _form.SetOverallStatus("Восстановление не выполнено: " + exception.GetBaseException().Message, true);
+                if (!_disposed && generation == _applyGeneration)
+                    _form.SetOverallStatus(UiLanguage.Pick("Восстановление не выполнено: ", "Restore failed: ") + exception.GetBaseException().Message, true);
             }
             finally
             {
-                _reapplyItem.Enabled = true;
+                if (!_disposed && generation == _applyGeneration) _reapplyItem.Enabled = true;
             }
         }
 
@@ -316,32 +357,32 @@ namespace AorusControl
         {
             if (snapshot == null)
             {
-                return "Оборудование не обнаружено.";
+                return UiLanguage.Pick("Оборудование не обнаружено.", "Hardware not detected.");
             }
             if ((snapshot.Processes & ProcessProbeState.GccRunning) != 0)
             {
-                return "Запущен GCC. Закройте его и повторите проверку.";
+                return UiLanguage.Pick("Запущен GCC. Закройте его и повторите проверку.", "Close GCC, then check again.");
             }
             if ((snapshot.Processes & ProcessProbeState.OpenRgbRunning) != 0)
             {
-                return "Запущен OpenRGB. Закройте его и повторите проверку.";
+                return UiLanguage.Pick("Запущен OpenRGB. Закройте его и повторите проверку.", "Close OpenRGB, then check again.");
             }
             if ((snapshot.Processes & ProcessProbeState.Unknown) != 0)
             {
-                return "Не удалось проверить конфликтующие процессы.";
+                return UiLanguage.Pick("Не удалось проверить конфликтующие процессы.", "Could not check for conflicting processes.");
             }
             if (!string.Equals(snapshot.Model, DeviceDiscovery.SupportedModel, StringComparison.Ordinal))
             {
-                return "Модель ноутбука не поддерживается.";
+                return UiLanguage.Pick("Модель ноутбука не поддерживается.", "Unsupported laptop model.");
             }
-            return "Не все интерфейсы обнаружены. Повторите проверку.";
+            return UiLanguage.Pick("Не все интерфейсы обнаружены. Повторите проверку.", "Some interfaces are missing. Check again.");
         }
 
-        internal const string OpenLabel = "Открыть";
-        internal const string DiscoverLabel = "Проверить оборудование";
-        internal const string AutostartLabel = "Запускать с Windows";
-        internal const string ReapplyLabel = "Повторно применить сохранённое";
-        internal const string ExitLabel = "Выход";
+        internal static string OpenLabel => UiLanguage.Pick("Открыть", "Open");
+        internal static string DiscoverLabel => UiLanguage.Pick("Проверить оборудование", "Check hardware");
+        internal static string AutostartLabel => UiLanguage.Pick("Запускать с Windows", "Start with Windows");
+        internal static string ReapplyLabel => UiLanguage.Pick("Повторно применить сохранённое", "Reapply saved settings");
+        internal static string ExitLabel => UiLanguage.Pick("Выход", "Exit");
         internal static readonly string[] TrayMenuLabels =
         {
             OpenLabel,
@@ -428,6 +469,8 @@ namespace AorusControl
                 _appIcon.Dispose();
             }
             _form.RetryRequested -= RetryRequested;
+            _form.ProfilesSaved -= ProfilesSaved;
+            _form.InvalidateRestore();
         }
     }
 }

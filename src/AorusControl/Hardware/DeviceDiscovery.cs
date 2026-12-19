@@ -90,6 +90,7 @@ namespace AorusControl.Hardware
         internal bool ModelSupported { get; set; }
         internal bool DiagnosticsAvailable { get; set; }
         internal bool FansWriteAvailable { get; set; }
+        internal bool NvThermalAvailable { get; set; }
         internal bool ChargeWriteAvailable { get; set; }
         internal bool DynamicBoostWriteAvailable { get; set; }
         internal bool WmiReadBackAvailable { get; set; }
@@ -108,7 +109,7 @@ namespace AorusControl.Hardware
 
         private static readonly string[] FanMethods =
         {
-            "SetFixedFanStatus", "SetStepFanStatus", "SetAutoFanStatus", "SetNvThermalTarget", "SetFixedFanSpeed", "SetGPUFanDuty", "SetFanIndexValue"
+            "SetFixedFanStatus", "SetStepFanStatus", "SetAutoFanStatus", "SetFixedFanSpeed", "SetGPUFanDuty", "SetFanIndexValue"
         };
 
         private static readonly string[] ChargeMethods = { "SetChargePolicy", "SetChargeStop" };
@@ -162,6 +163,22 @@ namespace AorusControl.Hardware
             return snapshot;
         }
 
+        internal static DiscoveryPolicy CheckControlAccess()
+        {
+            var snapshot = new DiscoverySnapshot();
+            ReadComputerMetadata(snapshot);
+            ReadWmiMetadata(snapshot);
+            ReadProcessConflicts(snapshot);
+            return EvaluatePolicy(snapshot);
+        }
+
+        internal static bool NoConflict()
+        {
+            var snapshot = new DiscoverySnapshot();
+            ReadProcessConflicts(snapshot);
+            return snapshot.Processes == ProcessProbeState.Clear;
+        }
+
         internal static DiscoveryPolicy EvaluatePolicy(DiscoverySnapshot snapshot)
         {
             return EvaluatePolicy(snapshot, LightingController.KeyboardFingerprint, LightingController.RearFingerprint);
@@ -181,6 +198,7 @@ namespace AorusControl.Hardware
                 WmiReadBackAvailable = snapshot.WmiGetClassAvailable && snapshot.WmiGetInstanceAvailable,
                 ChargeReadBackAvailable = snapshot.WmiGetClassAvailable && snapshot.WmiGetInstanceAvailable &&
                     (snapshot.WmiGetMethods ?? new HashSet<string>(StringComparer.Ordinal)).Contains(ChargeGetterMethod),
+                NvThermalAvailable = writesPermitted && setAvailable && methods.Contains("SetNvThermalTarget"),
                 FansWriteAvailable = writesPermitted && setAvailable && ContainsAll(methods, FanMethods),
                 ChargeWriteAvailable = writesPermitted && setAvailable && ContainsAll(methods, ChargeMethods),
                 DynamicBoostWriteAvailable = writesPermitted && setAvailable && methods.Contains("SetDynamicBoostStatus"),

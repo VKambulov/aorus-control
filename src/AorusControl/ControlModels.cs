@@ -262,6 +262,9 @@ namespace AorusControl
         internal bool StartWithWindows { get; set; }
 
         internal bool RestoreAfterSleep { get; set; }
+        internal PowerProfiles Profiles { get; set; }
+        // Before source presets, the XML flag was ignored and resume always restored.
+        internal bool ResumeEnabled { get { return Profiles == null || RestoreAfterSleep; } }
 
         internal bool LaunchThrottleStopOnStart { get; set; }
 
@@ -298,6 +301,11 @@ namespace AorusControl
                 _fanTable = value;
                 _fanTableBytes = value == null ? null : value.Bytes;
             }
+        }
+
+        internal AppSettings Snapshot()
+        {
+            return (AppSettings)MemberwiseClone();
         }
 
         internal static AppSettings CreateDefaults()

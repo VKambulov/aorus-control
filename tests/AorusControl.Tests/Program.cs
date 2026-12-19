@@ -11,6 +11,7 @@ namespace AorusControl.Tests
         {
             try
             {
+                System.Windows.Forms.Application.SetUnhandledExceptionMode(System.Windows.Forms.UnhandledExceptionMode.ThrowException);
                 TestAssert.Equal("AorusControl", typeof(AorusControl.Program).Assembly.GetName().Name);
                 TestAssert.Equal(new Version(0, 1, 0, 0), typeof(AorusControl.Program).Assembly.GetName().Version);
                 Console.WriteLine("PASS Baseline.AssemblyName");
@@ -18,6 +19,8 @@ namespace AorusControl.Tests
                 Console.WriteLine("PASS HardwareMappings.All");
                 ControlCoordinatorTests.RunAll();
                 Console.WriteLine("PASS ControlCoordinator.All");
+                ReliabilityTests.RunAll();
+                Console.WriteLine("PASS Reliability.All");
                 return 0;
             }
             catch (Exception exception)

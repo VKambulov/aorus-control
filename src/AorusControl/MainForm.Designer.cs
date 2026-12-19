@@ -16,6 +16,8 @@ namespace AorusControl
         private Label gpuLoadValue;
         private Label fanPercentValue;
         private Label fanRpmValue;
+        private Label memoryValue;
+        private Label memoryLoadValue;
         private TableLayoutPanel fansCard;
         private TableLayoutPanel fanButtons;
         private Label fanStatus;
@@ -57,7 +59,7 @@ namespace AorusControl
             ForeColor = ThemeText;
             StartPosition = FormStartPosition.CenterScreen;
             MinimumSize = new Size(1040, 600);
-            ClientSize = new Size(1120, 704);
+            ClientSize = new Size(1120, 740);
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
 
@@ -81,15 +83,15 @@ namespace AorusControl
                 TextAlign = ContentAlignment.MiddleCenter,
                 BackColor = Color.FromArgb(64, 40, 8),
                 ForeColor = ThemeAccent,
-                Text = "DRY RUN — симуляция, оборудование и реестр не изменяются",
+                Text = UiLanguage.Pick("DRY RUN — симуляция, оборудование и реестр не изменяются", "DRY RUN — simulation, no hardware or registry changes"),
                 Visible = false,
-                AccessibleName = "Режим симуляции",
-                AccessibleDescription = "DRY RUN — симуляция, оборудование и реестр не изменяются"
+                AccessibleName = UiLanguage.Pick("Режим симуляции", "Simulation"),
+                AccessibleDescription = UiLanguage.Pick("DRY RUN — симуляция, оборудование и реестр не изменяются", "DRY RUN — simulation, no hardware or registry changes")
             };
 
             cardsLayout = new TableLayoutPanel
             {
-                Dock = DockStyle.Fill,
+                Dock = DockStyle.Top,
                 ColumnCount = 2,
                 RowCount = 3,
                 BackColor = ThemeBg,
@@ -105,21 +107,20 @@ namespace AorusControl
             {
                 Dock = DockStyle.Fill,
                 AutoSize = true,
-                ColumnCount = 3,
+                ColumnCount = 4,
                 RowCount = 1,
                 BackColor = ThemeSurface,
                 Padding = new Padding(18, 6, 18, 6),
                 Margin = new Padding(0, 0, 0, 4),
-                AccessibleName = "Состояние"
+                AccessibleName = UiLanguage.Pick("Состояние", "Status")
             };
-            statusCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33F));
-            statusCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33F));
-            statusCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.34F));
+            for (var i = 0; i < 4; i++) statusCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
             statusCard.Controls.Add(StatusTile("CPU", out cpuTempValue, out cpuLoadValue), 0, 0);
             statusCard.Controls.Add(StatusTile("GPU", out gpuTempValue, out gpuLoadValue), 1, 0);
-            statusCard.Controls.Add(StatusTile("Вентиляторы", out fanPercentValue, out fanRpmValue), 2, 0);
+            statusCard.Controls.Add(StatusTile(UiLanguage.Pick("Вентиляторы", "Fans"), out fanPercentValue, out fanRpmValue), 2, 0);
+            statusCard.Controls.Add(StatusTile(UiLanguage.Pick("ОЗУ", "RAM"), out memoryValue, out memoryLoadValue), 3, 0);
 
-            fansCard = Section("Вентиляторы", "Насколько сильно дуют кулеры");
+            fansCard = Section(UiLanguage.Pick("Вентиляторы", "Fans"), UiLanguage.Pick("Насколько сильно дуют кулеры", "Fan speed"));
             fansCard.AutoSize = true;
             fansCard.Margin = new Padding(0, 0, 8, 6);
             fanButtons = new TableLayoutPanel
@@ -138,11 +139,11 @@ namespace AorusControl
             }
             fanButtons.RowStyles.Add(new RowStyle(SizeType.Absolute, 56F));
             fanButtons.RowStyles.Add(new RowStyle(SizeType.Absolute, 56F));
-            fanStatus = HintLabel("Состояние вентиляторов");
+            fanStatus = HintLabel(UiLanguage.Pick("Состояние вентиляторов", "Fan status"));
             fansCard.Controls.Add(fanButtons, 0, 2);
             fansCard.Controls.Add(fanStatus, 0, 3);
 
-            powerCard = Section("Питание", "План Windows, видеокарта и предел зарядки");
+            powerCard = Section(UiLanguage.Pick("Питание", "Power"), UiLanguage.Pick("План Windows, видеокарта и предел зарядки", "Windows power plan, GPU and charge limit"));
             powerCard.Dock = DockStyle.Fill;
             powerCard.Margin = new Padding(8, 0, 0, 6);
             var powerStack = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 7, BackColor = ThemeSurface };
@@ -150,7 +151,7 @@ namespace AorusControl
             {
                 powerStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             }
-            powerStack.Controls.Add(FieldLabel("План Windows"), 0, 0);
+            powerStack.Controls.Add(FieldLabel(UiLanguage.Pick("План Windows", "Power plan")), 0, 0);
             powerPlanButtons = SegmentRow(4);
             powerPlanButtons.TabIndex = 0;
             AddEqualChoiceButton(powerPlanButtons, PowerPlanShortName(PowerPlanMode.PowerSaver), PowerPlanMode.PowerSaver, PowerPlanClick, 0);
@@ -160,33 +161,33 @@ namespace AorusControl
             powerStack.Controls.Add(FieldLabel("NVIDIA Dynamic Boost"), 0, 2);
             dynamicBoostButtons = SegmentRow(2);
             dynamicBoostButtons.TabIndex = 1;
-            AddEqualChoiceButton(dynamicBoostButtons, "Выкл", false, DynamicBoostClick, 0);
-            AddEqualChoiceButton(dynamicBoostButtons, "Вкл", true, DynamicBoostClick, 1);
-            powerStack.Controls.Add(FieldLabel("Заряд батареи"), 0, 4);
+            AddEqualChoiceButton(dynamicBoostButtons, UiLanguage.Pick("Выкл", "Off"), false, DynamicBoostClick, 0);
+            AddEqualChoiceButton(dynamicBoostButtons, UiLanguage.Pick("Вкл", "On"), true, DynamicBoostClick, 1);
+            powerStack.Controls.Add(FieldLabel(UiLanguage.Pick("Заряд батареи", "Charge limit")), 0, 4);
             chargeButtons = SegmentRow(3);
             chargeButtons.TabIndex = 2;
             AddEqualChoiceButton(chargeButtons, ChargeLimitName(ChargeLimit.Full), ChargeLimit.Full, ChargeButtonClick, 0);
             AddEqualChoiceButton(chargeButtons, ChargeLimitName(ChargeLimit.Balanced), ChargeLimit.Balanced, ChargeButtonClick, 1);
             AddEqualChoiceButton(chargeButtons, ChargeLimitName(ChargeLimit.Lifespan), ChargeLimit.Lifespan, ChargeButtonClick, 2);
-            powerStatus = HintLabel("Состояние питания и зарядки");
+            powerStatus = HintLabel(UiLanguage.Pick("Состояние питания и зарядки", "Power and charging status"));
             powerStack.Controls.Add(powerPlanButtons, 0, 1);
             powerStack.Controls.Add(dynamicBoostButtons, 0, 3);
             powerStack.Controls.Add(chargeButtons, 0, 5);
             powerStack.Controls.Add(powerStatus, 0, 6);
             powerCard.Controls.Add(powerStack);
 
-            var keyboardLighting = Section("Клавиатура", "Только белый цвет");
+            var keyboardLighting = Section(UiLanguage.Pick("Клавиатура", "Keyboard"), UiLanguage.Pick("Только белый цвет", "White only"));
             keyboardLighting.Dock = DockStyle.Fill;
             keyboardLighting.Margin = new Padding(0, 0, 8, 0);
             BrightnessControls(
-                "Яркость клавиатуры",
+                UiLanguage.Pick("Яркость клавиатуры", "Keyboard brightness"),
                 KeyboardBrightnessDownClick,
                 KeyboardBrightnessUpClick,
                 out keyboardBrightnessDown,
                 out keyboardBrightnessValue,
                 out keyboardBrightnessUp);
             BrightnessControls(
-                "Яркость задней подсветки",
+                UiLanguage.Pick("Яркость задней подсветки", "Rear light brightness"),
                 RearBrightnessDownClick,
                 RearBrightnessUpClick,
                 out rearBrightnessDown,
@@ -195,30 +196,30 @@ namespace AorusControl
             keyboardBrightness = keyboardBrightnessValue;
             rearBrightness = rearBrightnessValue;
             keyboardCard = LightingLine(
-                "Белая подсветка клавиатуры",
+                UiLanguage.Pick("Белая подсветка клавиатуры", "White keyboard lighting"),
                 KeyboardEnabledClick,
                 out keyboardEnableButtons,
                 keyboardBrightnessDown,
                 keyboardBrightnessValue,
                 keyboardBrightnessUp);
             rearCard = LightingLine(
-                "Белая задняя подсветка",
+                UiLanguage.Pick("Белая задняя подсветка", "White rear light"),
                 RearEnabledClick,
                 out rearEnableButtons,
                 rearBrightnessDown,
                 rearBrightnessValue,
                 rearBrightnessUp);
             keyboardIdleButtons = SegmentRow(2);
-            AddEqualChoiceButton(keyboardIdleButtons, "Выкл", false, KeyboardIdleOffClick, 0);
-            AddEqualChoiceButton(keyboardIdleButtons, "Вкл", true, KeyboardIdleOffClick, 1);
-            keyboardStatus = HintLabel("Состояние подсветки клавиатуры");
-            rearStatus = HintLabel("Состояние задней подсветки");
+            AddEqualChoiceButton(keyboardIdleButtons, UiLanguage.Pick("Выкл", "Off"), false, KeyboardIdleOffClick, 0);
+            AddEqualChoiceButton(keyboardIdleButtons, UiLanguage.Pick("Вкл", "On"), true, KeyboardIdleOffClick, 1);
+            keyboardStatus = HintLabel(UiLanguage.Pick("Состояние подсветки клавиатуры", "Keyboard lighting status"));
+            rearStatus = HintLabel(UiLanguage.Pick("Состояние задней подсветки", "Rear light status"));
             keyboardLighting.Controls.Add(keyboardCard);
-            keyboardLighting.Controls.Add(FieldLabel("Гасить без нажатий 1 мин"));
+            keyboardLighting.Controls.Add(FieldLabel(UiLanguage.Pick("Гасить без нажатий 1 мин", "Turn off after 1 min idle")));
             keyboardLighting.Controls.Add(keyboardIdleButtons);
             keyboardLighting.Controls.Add(keyboardStatus);
 
-            var rearLighting = Section("Задняя панель", "Только белый цвет");
+            var rearLighting = Section(UiLanguage.Pick("Задняя панель", "Rear light"), UiLanguage.Pick("Только белый цвет", "White only"));
             rearLighting.Dock = DockStyle.Fill;
             rearLighting.Margin = new Padding(8, 0, 0, 0);
             rearLighting.Controls.Add(rearCard);
@@ -245,32 +246,47 @@ namespace AorusControl
             footerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             footerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40F));
             footerLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40F));
-            retryButton = IconButton("↻", "Проверить оборудование");
+            retryButton = IconButton("↻", UiLanguage.Pick("Проверить оборудование", "Check hardware"));
             retryButton.Dock = DockStyle.Fill;
             retryButton.Click += RetryButtonClick;
-            overallStatus = StatusLabel(string.Empty, "Общее состояние");
+            overallStatus = StatusLabel(string.Empty, UiLanguage.Pick("Общее состояние", "Overall status"));
             overallStatus.MinimumSize = new Size(120, 24);
             overallStatus.Dock = DockStyle.Fill;
             overallStatus.TextAlign = ContentAlignment.MiddleLeft;
-            settingsButton = IconButton("⚙", "Настройки");
+            settingsButton = IconButton("⚙", UiLanguage.Pick("Настройки", "Settings"));
             settingsButton.Dock = DockStyle.Fill;
             settingsButton.Click += SettingsButtonClick;
             settingsMenu = new ContextMenuStrip();
-            autostartMenuItem = new ToolStripMenuItem("Запускать с Windows");
+            autostartMenuItem = new ToolStripMenuItem(UiLanguage.Pick("Запускать с Windows", "Start with Windows"));
             autostartMenuItem.Click += SettingsAutostartClick;
-            launchThrottleStopMenuItem = new ToolStripMenuItem("Запускать ThrottleStop при старте");
+            launchThrottleStopMenuItem = new ToolStripMenuItem(UiLanguage.Pick("Запускать ThrottleStop при старте", "Launch ThrottleStop on startup"));
             launchThrottleStopMenuItem.Click += SettingsLaunchThrottleStopClick;
-            pickThrottleStopMenuItem = new ToolStripMenuItem("Указать ThrottleStop…");
+            pickThrottleStopMenuItem = new ToolStripMenuItem(UiLanguage.Pick("Указать ThrottleStop…", "Select ThrottleStop…"));
             pickThrottleStopMenuItem.Click += SettingsPickThrottleStopClick;
+            settingsMenu.Items.Add(UiLanguage.Pick("Питание и ThrottleStop…", "Power and ThrottleStop…"), null, ProfilesClick);
+            settingsMenu.Items.Add(UiLanguage.Pick("Проверка Fn…", "Fn diagnostics…"), null, (sender, args) =>
+            {
+                if (_dryRun) return;
+                using (var check = new FnDiagnostics()) check.ShowDialog(this);
+            }).Enabled = !_dryRun;
+            settingsMenu.Items.Add(new ToolStripSeparator());
             settingsMenu.Items.Add(autostartMenuItem);
             settingsMenu.Items.Add(launchThrottleStopMenuItem);
             settingsMenu.Items.Add(pickThrottleStopMenuItem);
+            settingsMenu.Items.Add(UiLanguage.Menu(_dryRun));
             footerLayout.Controls.Add(retryButton, 0, 0);
             footerLayout.Controls.Add(overallStatus, 1, 0);
             footerLayout.Controls.Add(settingsButton, 2, 0);
 
             rootLayout.Controls.Add(dryRunBanner, 0, 0);
-            rootLayout.Controls.Add(cardsLayout, 0, 1);
+            var viewport = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = ThemeBg };
+            viewport.Controls.Add(cardsLayout);
+            viewport.Resize += (sender, args) =>
+            {
+                var minHeight = (int)Math.Ceiling(635 * Font.Height / 17.0);
+                cardsLayout.Height = Math.Max(viewport.ClientSize.Height, minHeight);
+            };
+            rootLayout.Controls.Add(viewport, 0, 1);
             rootLayout.Controls.Add(footerLayout, 0, 2);
             Controls.Add(rootLayout);
             ResumeLayout(true);
@@ -351,8 +367,8 @@ namespace AorusControl
             buttons.Dock = DockStyle.Top;
             buttons.Height = 48;
             buttons.AccessibleName = accessibleName;
-            AddLightingTile(buttons, "Выкл", false, click, 0);
-            AddLightingTile(buttons, "Вкл", true, click, 1);
+            AddLightingTile(buttons, UiLanguage.Pick("Выкл", "Off"), false, click, 0);
+            AddLightingTile(buttons, UiLanguage.Pick("Вкл", "On"), true, click, 1);
             valueLabel.AutoSize = false;
             valueLabel.Dock = DockStyle.Fill;
             valueLabel.BackColor = ThemeControl;
@@ -483,8 +499,8 @@ namespace AorusControl
             {
                 Text = "−",
                 MinimumSize = new Size(40, 40),
-                AccessibleName = accessibleName + ": меньше",
-                AccessibleDescription = accessibleName + ": меньше",
+                AccessibleName = accessibleName + UiLanguage.Pick(": меньше", ": decrease"),
+                AccessibleDescription = accessibleName + UiLanguage.Pick(": меньше", ": decrease"),
                 TabIndex = 0
             };
             downButton.Click += downHandler;
@@ -499,8 +515,8 @@ namespace AorusControl
             {
                 Text = "+",
                 MinimumSize = new Size(40, 40),
-                AccessibleName = accessibleName + ": больше",
-                AccessibleDescription = accessibleName + ": больше",
+                AccessibleName = accessibleName + UiLanguage.Pick(": больше", ": increase"),
+                AccessibleDescription = accessibleName + UiLanguage.Pick(": больше", ": increase"),
                 TabIndex = 1
             };
             upButton.Click += upHandler;

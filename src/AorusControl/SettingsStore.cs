@@ -35,6 +35,7 @@ namespace AorusControl
         public bool? StartWithWindows { get; set; }
 
         public bool? RestoreAfterSleep { get; set; }
+        public PowerProfiles PowerProfiles { get; set; }
 
         public bool? LaunchThrottleStopOnStart { get; set; }
 
@@ -163,7 +164,14 @@ namespace AorusControl
 
                 if (File.Exists(CurrentPath))
                 {
-                    File.Replace(TempPath, CurrentPath, PreviousPath);
+                    // A failed read must never rotate corrupt data over our last good backup.
+                    var backup = PreviousPath;
+                    try { ReadSettings(CurrentPath); }
+                    catch (Exception)
+                    {
+                        backup = CurrentPath + ".corrupt-" + Guid.NewGuid().ToString("N");
+                    }
+                    File.Replace(TempPath, CurrentPath, backup);
                 }
                 else
                 {
@@ -244,6 +252,7 @@ namespace AorusControl
                 throw new ArgumentException("Unsupported settings format version.", "settings");
             }
 
+            settings.Profiles?.Validate(settings);
             RequireDefined(settings.Profile, "Profile");
             RequireDefined(settings.FanMode, "FanMode");
             RequireDefined(settings.PowerOverlay, "PowerOverlay");
@@ -326,6 +335,7 @@ namespace AorusControl
                 KeyboardIdleOffEnabled = settings.KeyboardIdleOffEnabled,
                 StartWithWindows = settings.StartWithWindows,
                 RestoreAfterSleep = settings.RestoreAfterSleep,
+                PowerProfiles = settings.Profiles,
                 LaunchThrottleStopOnStart = settings.LaunchThrottleStopOnStart,
                 ThrottleStopPath = settings.ThrottleStopPath,
                 FanTableBytes = settings.FanTableBytes,
@@ -373,6 +383,7 @@ namespace AorusControl
             settings.KeyboardIdleOffEnabled = document.KeyboardIdleOffEnabled.Value;
             settings.StartWithWindows = document.StartWithWindows.Value;
             settings.RestoreAfterSleep = document.RestoreAfterSleep.Value;
+            settings.Profiles = document.PowerProfiles;
             settings.LaunchThrottleStopOnStart = document.LaunchThrottleStopOnStart.GetValueOrDefault();
             settings.ThrottleStopPath = document.ThrottleStopPath;
             settings.FanTableBytes = document.FanTableBytes;

@@ -1,0 +1,44 @@
+name: Bug report / Ошибка
+description: Report unexpected behavior on AORUS 15X ASF / Сообщить о сбое
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or Russian. Do not repeat unsafe steps or run canary tests. Remove names, paths and serial numbers. No full logs, XML, INI or memory dumps.
+        Можно по-русски. Не повторяйте опасные действия и не запускайте canary. Уберите имена, пути и серийные номера. Не публикуйте журналы целиком, XML, INI и дампы.
+  - type: input
+    id: version
+    attributes:
+      label: App version / Версия приложения
+      placeholder: 1.1.0
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Laptop model, BIOS and Windows build / Модель, BIOS и сборка Windows
+      placeholder: AORUS 15X ASF, FB13, Windows 11
+    validations:
+      required: true
+  - type: dropdown
+    id: power
+    attributes:
+      label: Power source / Питание
+      options:
+        - AC / Сеть
+        - Battery / Батарея
+        - Switching / Переключение
+        - Unknown / Неизвестно
+  - type: textarea
+    id: steps
+    attributes:
+      label: What happened and what did you expect? / Что произошло и что ожидалось?
+      description: Include safe steps and whether GCC, OpenRGB or ThrottleStop was running. / Укажите безопасные шаги и запущенные утилиты.
+    validations:
+      required: true
+  - type: textarea
+    id: excerpt
+    attributes:
+      label: Optional redacted error / Обезличенный текст ошибки
+      render: text

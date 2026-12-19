@@ -55,7 +55,7 @@ namespace AorusControl
                 return;
             }
 
-            settings.FanProfiles.Add(new FanProfile(ImportedId, "Свой", settings.FanTableBytes));
+            settings.FanProfiles.Add(new FanProfile(ImportedId, UiLanguage.Pick("Свой", "Custom"), settings.FanTableBytes));
             if (string.IsNullOrEmpty(settings.ActiveFanProfileId))
             {
                 settings.ActiveFanProfileId = ImportedId;
@@ -80,7 +80,7 @@ namespace AorusControl
             }
             else
             {
-                settings.FanProfiles.Add(new FanProfile(ImportedId, "Свой", snapshot.Bytes));
+                settings.FanProfiles.Add(new FanProfile(ImportedId, UiLanguage.Pick("Свой", "Custom"), snapshot.Bytes));
             }
 
             if (string.IsNullOrEmpty(settings.ActiveFanProfileId) ||
@@ -479,14 +479,14 @@ namespace AorusControl
 
             for (var number = 2; number < 100; number++)
             {
-                var name = "Профиль " + number;
+                var name = UiLanguage.Pick("Профиль ", "Profile ") + number;
                 if (!used.Contains(name))
                 {
                     return name;
                 }
             }
 
-            return "Профиль " + Guid.NewGuid().ToString("N").Substring(0, 4);
+            return UiLanguage.Pick("Профиль ", "Profile ") + Guid.NewGuid().ToString("N").Substring(0, 4);
         }
 
         private static byte[] ResolveCopySource(AppSettings settings)

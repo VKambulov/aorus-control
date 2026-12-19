@@ -35,6 +35,7 @@ namespace AorusControl
         [System.STAThread]
         internal static void Main(string[] arguments)
         {
+            UiLanguage.Load(new SettingsStore().DirectoryPath, System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
             var mode = ParseArguments(arguments);
             if (mode == ProgramMode.DryRun)
             {
@@ -291,13 +292,9 @@ namespace AorusControl
             var loaded = store.Load();
             var settings = loaded.Settings;
             var autostart = Autostart.WindowsActions();
-            settings.StartWithWindows = Autostart.IsEnabled(autostart) || settings.StartWithWindows;
-            string autostartNotice = null;
-            if (settings.StartWithWindows)
-            {
-                var migrated = SetOwnAutostart(store, settings, true);
-                autostartNotice = migrated.Item2;
-            }
+            settings.StartWithWindows = Autostart.IsEnabled(autostart);
+            var autostartNotice = settings.StartWithWindows && loaded.HasPersistedSettings
+                ? Autostart.Migrate(Application.ExecutablePath, autostart) : null;
 
             var writer = LightingController.CreateProductionWriter();
             var coordinator = CreateCoordinator(settings, store.Save, writer, false);
@@ -310,19 +307,15 @@ namespace AorusControl
                 () => store.Save(settings));
             form.ShowMessage = showMessage;
 
-            var throttleStopNotice = ThrottleStopLaunch.TryStart(
-                settings.LaunchThrottleStopOnStart,
-                settings.ThrottleStopPath,
-                ThrottleStopLaunch.IsRunning,
-                ThrottleStopLaunch.Start);
-            var notice = BuildStartupNotice(loaded, IsGccAutostartEnabled()) ?? throttleStopNotice ?? autostartNotice;
+            var notice = BuildStartupNotice(loaded, IsGccAutostartEnabled()) ?? autostartNotice;
+            if (notice != null) WriteLog("startup", notice, TimeSpan.Zero, 1);
             using (var context = new TrayApplicationContext(
                 form,
                 settings,
                 false,
                 DeviceDiscovery.CollectForControl,
                 coordinator.Restore,
-                AutomaticRestoreEnabled,
+                AutomaticRestoreEnabled && loaded.HasPersistedSettings,
                 notice,
                 startHidden))
             {
@@ -356,7 +349,13 @@ namespace AorusControl
                         return Task.FromResult(new FanApplyResult(true, true, 1, null));
                     }
 
-                    return fanController.ApplyAsync(mode, table);
+                    return Task.Run(async () =>
+                    {
+                        var access = DeviceDiscovery.CheckControlAccess();
+                        if (!access.FansWriteAvailable)
+                            return new FanApplyResult(false, false, 0, UiLanguage.Pick("Вентиляторы: конфликт программ или недоступен WMI.", "Fans: application conflict or WMI unavailable."));
+                        return await fanController.ApplyAsync(mode, table, access.NvThermalAvailable).ConfigureAwait(false);
+                    });
                 },
                 ApplyOverlay = mode =>
                 {
@@ -371,7 +370,9 @@ namespace AorusControl
                         return Task.FromResult(new OperationResult(true, true, null));
                     }
 
-                    return Task.Run(() => new PowerPlanController().Apply(mode));
+                    return Task.Run(() => DeviceDiscovery.NoConflict()
+                        ? new PowerPlanController().Apply(mode)
+                        : new OperationResult(false, false, UiLanguage.Pick("План не изменён: проверьте GCC и OpenRGB.", "Power plan unchanged: check GCC and OpenRGB.")));
                 },
                 ApplyDynamicBoost = enabled =>
                 {
@@ -385,6 +386,8 @@ namespace AorusControl
                     {
                         try
                         {
+                            if (!DeviceDiscovery.CheckControlAccess().DynamicBoostWriteAvailable)
+                                return new OperationResult(false, false, UiLanguage.Pick("Boost: конфликт программ или недоступен WMI.", "Boost: application conflict or WMI unavailable."));
                             await gigabyteWmi.SetDynamicBoostStatus(enabled).ConfigureAwait(false);
                             return new OperationResult(true, true, null);
                         }
@@ -411,8 +414,13 @@ namespace AorusControl
                     {
                         try
                         {
+                            var policy = DeviceDiscovery.CheckControlAccess();
+                            if (!policy.ChargeWriteAvailable)
+                                return new OperationResult(false, false, UiLanguage.Pick("Зарядка: конфликт программ или недоступен WMI.", "Charging: application conflict or WMI unavailable."));
                             await gigabyteWmi.ApplyChargeLimit(limit).ConfigureAwait(false);
-                            return new OperationResult(true, true, null);
+                            var actual = policy.ChargeReadBackAvailable
+                                ? await gigabyteWmi.GetChargePolicy().ConfigureAwait(false) : ChargePolicyState.Unknown;
+                            return VerifyCharge(limit, actual);
                         }
                         catch (Exception exception)
                         {
@@ -438,8 +446,31 @@ namespace AorusControl
                     }),
                 Deadline = timeout => Task.Delay(timeout),
                 SaveSettings = save,
+                PowerSource = dryRun ? (Func<PowerLineStatus>)null : (() => SystemInformation.PowerStatus.PowerLineStatus),
+                StartThrottleStop = dryRun ? (Func<string, Func<bool>, Task<OperationResult>>)null
+                    : ((path, current) => Task.Run(() =>
+                    {
+                        if (!current() || !DeviceDiscovery.NoConflict())
+                            return new OperationResult(false, false, UiLanguage.Pick("Запуск ThrottleStop отменён.", "ThrottleStop launch cancelled."));
+                        var message = ThrottleStopLaunch.TryStart(true, path, ThrottleStopLaunch.IsRunning,
+                            file => ThrottleStopLaunch.Start(file, current));
+                        return new OperationResult(message == null, false, message);
+                    })),
+                SwitchThrottleStop = dryRun ? (Func<string, int, Func<bool>, Task<OperationResult>>)null : ThrottleStopProfiles.Apply,
+                Log = dryRun ? (Action<string, string, bool>)null : ((key, detail, ok) =>
+                    WriteLog(key, detail, TimeSpan.Zero, ok ? (int?)null : 1)),
                 ReadTelemetry = dryRun ? (Func<TelemetryReading>)null : (() => TelemetryDisplay.Read(gigabyteWmi))
             });
+        }
+
+        internal static OperationResult VerifyCharge(ChargeLimit desired, ChargePolicyState actual)
+        {
+            if (actual == ChargePolicyState.Unknown)
+                return new OperationResult(true, true, UiLanguage.Pick("Команда зарядки отправлена; ответ устройства недоступен.", "Charge command sent; no device response available."));
+            if ((actual == ChargePolicyState.Full) != (desired == ChargeLimit.Full))
+                return new OperationResult(false, true, UiLanguage.Pick("Устройство не подтвердило режим зарядки.", "Charge mode not confirmed by device."));
+            return new OperationResult(true, true, actual == ChargePolicyState.Limited
+                ? UiLanguage.Pick("Ограничение включено. Точный порог не читается.", "Limit enabled. Exact threshold unavailable.") : null);
         }
 
         private static Task<OperationResult> ApplyLighting(LightingWriter writer, LightingZone zone, bool enabled, int brightness)
@@ -496,7 +527,7 @@ namespace AorusControl
             {
                 var actual = Autostart.IsEnabled(actions);
                 settings.StartWithWindows = actual;
-                return Tuple.Create(actual, "Автозапуск не изменён: " + exception.GetBaseException().Message);
+                return Tuple.Create(actual, UiLanguage.Pick("Автозапуск не изменён: ", "Startup setting unchanged: ") + exception.GetBaseException().Message);
             }
 
             var registered = actions.TaskExists();
@@ -505,7 +536,7 @@ namespace AorusControl
             {
                 settings.StartWithWindows = leftover;
                 return Tuple.Create(leftover,
-                    "Автозапуск не изменён: " + (Autostart.LastError ?? "задача планировщика недоступна."));
+                    UiLanguage.Pick("Автозапуск не изменён: ", "Startup setting unchanged: ") + (Autostart.LastError ?? UiLanguage.Pick("задача планировщика недоступна.", "Task Scheduler unavailable.")));
             }
 
             var actualEnabled = registered;
@@ -520,7 +551,7 @@ namespace AorusControl
             {
                 settings.StartWithWindows = actualEnabled;
                 return Tuple.Create(actualEnabled,
-                    "Запись автозапуска изменена, но settings.xml не сохранён: " + exception.GetBaseException().Message);
+                    UiLanguage.Pick("Запись автозапуска изменена, но settings.xml не сохранён: ", "Logon task changed but settings.xml could not be saved: ") + exception.GetBaseException().Message);
             }
         }
 
@@ -564,15 +595,17 @@ namespace AorusControl
 
         private static string BuildStartupNotice(SettingsLoadResult loaded, bool gccAutostart)
         {
+            if (!loaded.HasPersistedSettings && loaded.CurrentError == null)
+                return UiLanguage.Pick("Нет сохранённых настроек. Для автоприменения сохраните выбор в «Питание и ThrottleStop».", "No saved settings. Save a selection in Power and ThrottleStop to enable automatic application.");
             if (gccAutostart)
             {
-                return "Автозапуск GCC включён. Отключите его вручную, чтобы программы не конфликтовали.";
+                return UiLanguage.Pick("Автозапуск GCC включён. Отключите его вручную, чтобы программы не конфликтовали.", "GCC starts automatically. Disable its startup manually to prevent conflicts.");
             }
             if (loaded.CurrentError != null)
             {
                 return loaded.UsedPrevious
-                    ? "settings.xml повреждён; загружена предыдущая копия."
-                    : "Настройки повреждены; используются безопасные значения по умолчанию.";
+                    ? UiLanguage.Pick("settings.xml повреждён; загружена предыдущая копия.", "Damaged settings.xml; loaded the previous copy.")
+                    : UiLanguage.Pick("Настройки повреждены. Для автоприменения сохраните выбор в «Питание и ThrottleStop».", "Damaged settings. Save a selection in Power and ThrottleStop to enable automatic application.");
             }
             return null;
         }

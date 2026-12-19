@@ -288,14 +288,14 @@ namespace AorusControl
             if (scenario == CanaryScenario.FanNormal)
             {
                 string normalGateReason;
-                if (!TryFanGate(dependencies, out normalGateReason))
+                if (!TryFanGate(dependencies, out normalGateReason, out var normalGateReasonNv))
                 {
                     Output(dependencies, "Canary blocked: " + normalGateReason);
                     TryLogFanStep(dependencies, scenario, targetMode, new FanApplyResult(false, false, 0, normalGateReason));
                     return 3;
                 }
 
-                return RunFanStep(dependencies, scenario, FanMode.Normal, null) && !dependencies.LoggingFailed ? 0 : 1;
+                return RunFanStep(dependencies, scenario, FanMode.Normal, null, normalGateReasonNv) && !dependencies.LoggingFailed ? 0 : 1;
             }
 
             var targetSucceeded = false;
@@ -304,7 +304,7 @@ namespace AorusControl
             try
             {
                 string gateReason;
-                if (TryFanGate(dependencies, out gateReason))
+                if (TryFanGate(dependencies, out gateReason, out var hasNv))
                 {
                     if (targetMode == FanMode.DynamicCustom)
                     {
@@ -320,7 +320,7 @@ namespace AorusControl
                         {
                             dynamicSnapshot = imported.Snapshot;
                             string targetGateReason;
-                            if (!TryFanGate(dependencies, out targetGateReason))
+                            if (!TryFanGate(dependencies, out targetGateReason, out var targetGateReasonNv))
                             {
                                 Output(dependencies, "Canary blocked before Dynamic target: " + targetGateReason);
                                 TryLogFanStep(dependencies, scenario, targetMode, new FanApplyResult(false, false, 0, targetGateReason));
@@ -328,14 +328,14 @@ namespace AorusControl
                             else
                             {
                                 targetAttempted = true;
-                                targetSucceeded = RunFanStep(dependencies, scenario, targetMode, dynamicSnapshot);
+                                targetSucceeded = RunFanStep(dependencies, scenario, targetMode, dynamicSnapshot, targetGateReasonNv);
                             }
                         }
                     }
                     else
                     {
                         targetAttempted = true;
-                        targetSucceeded = RunFanStep(dependencies, scenario, targetMode, null);
+                        targetSucceeded = RunFanStep(dependencies, scenario, targetMode, null, hasNv);
                     }
 
                     if (targetSucceeded && needsObservation)
@@ -356,9 +356,9 @@ namespace AorusControl
                 if (targetAttempted)
                 {
                     string finalGateReason;
-                    if (TryFanGate(dependencies, out finalGateReason))
+                    if (TryFanGate(dependencies, out finalGateReason, out var finalGateReasonNv))
                     {
-                        finalSucceeded = RunFanStep(dependencies, scenario, FanMode.Normal, null);
+                        finalSucceeded = RunFanStep(dependencies, scenario, FanMode.Normal, null, finalGateReasonNv);
                     }
                     else
                     {
@@ -380,14 +380,14 @@ namespace AorusControl
             Dependencies dependencies,
             CanaryScenario scenario,
             FanMode mode,
-            FanTableSnapshot snapshot)
+            FanTableSnapshot snapshot, bool hasNv)
         {
             FanApplyResult result;
             try
             {
                 result = dependencies.ApplyFan != null
                     ? dependencies.ApplyFan(mode, snapshot)
-                    : dependencies.FanController.Apply(mode, snapshot);
+                    : dependencies.FanController.ApplyAsync(mode, snapshot, hasNv).GetAwaiter().GetResult();
             }
             catch (Exception exception)
             {
@@ -403,8 +403,9 @@ namespace AorusControl
             return result.Succeeded;
         }
 
-        private static bool TryFanGate(Dependencies dependencies, out string reason)
+        private static bool TryFanGate(Dependencies dependencies, out string reason, out bool hasNv)
         {
+            hasNv = false;
             reason = null;
             DiscoverySnapshot snapshot;
             try
@@ -435,7 +436,9 @@ namespace AorusControl
                 return false;
             }
 
-            if (!DeviceDiscovery.EvaluatePolicy(snapshot).FansWriteAvailable)
+            var access = DeviceDiscovery.EvaluatePolicy(snapshot);
+            hasNv = access.NvThermalAvailable;
+            if (!access.FansWriteAvailable)
             {
                 reason = "fan WMI policy unavailable";
                 return false;
@@ -644,7 +647,7 @@ namespace AorusControl
             }
 
             string gateReason;
-            if (!TryFanGate(dependencies, out gateReason))
+            if (!TryFanGate(dependencies, out gateReason, out var hasNv))
             {
                 reason = gateReason;
                 return false;
@@ -656,7 +659,7 @@ namespace AorusControl
                 return false;
             }
 
-            var result = RunFanStep(dependencies, CanaryScenario.FanNormal, FanMode.Normal, null);
+            var result = RunFanStep(dependencies, CanaryScenario.FanNormal, FanMode.Normal, null, hasNv);
             if (!result)
             {
                 reason = "fan Normal failed";

@@ -27,12 +27,12 @@ namespace AorusControl
 
             if (string.IsNullOrWhiteSpace(path))
             {
-                return "ThrottleStop не указан.";
+                return UiLanguage.Pick("ThrottleStop не указан.", "ThrottleStop not configured.");
             }
 
             if (!IsUsablePath(path))
             {
-                return "ThrottleStop не найден.";
+                return UiLanguage.Pick("ThrottleStop не найден.", "ThrottleStop not found.");
             }
 
             try
@@ -42,13 +42,13 @@ namespace AorusControl
             }
             catch (Exception exception)
             {
-                return "ThrottleStop не запущен: " + exception.GetBaseException().Message;
+                return UiLanguage.Pick("ThrottleStop не запущен: ", "ThrottleStop could not start: ") + exception.GetBaseException().Message;
             }
         }
 
         internal static bool IsUsablePath(string path)
         {
-            return !string.IsNullOrWhiteSpace(path)
+            return ThrottleStopProfiles.LocalPath(path)
                 && string.Equals(Path.GetFileName(path), FileName, StringComparison.OrdinalIgnoreCase)
                 && File.Exists(path);
         }
@@ -75,17 +75,20 @@ namespace AorusControl
             {
                 FileName = path,
                 WorkingDirectory = Path.GetDirectoryName(path),
-                UseShellExecute = true,
+                UseShellExecute = false,
                 WindowStyle = ProcessWindowStyle.Minimized
             };
         }
 
-        internal static void Start(string path)
+        internal static void Start(string path, Func<bool> current)
         {
-            var process = Process.Start(CreateStartInfo(path));
-            if (process != null)
+            using (ThrottleStopProfiles.OpenVerified(path))
             {
-                process.Dispose();
+                if (!current()) throw new InvalidOperationException(UiLanguage.Pick("Питание изменилось.", "Power source changed."));
+                using (var process = Process.Start(CreateStartInfo(path)))
+                {
+                    if (process == null) throw new InvalidOperationException(UiLanguage.Pick("Процесс не создан.", "Process not created."));
+                }
             }
         }
     }

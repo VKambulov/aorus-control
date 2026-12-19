@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using System.Threading;
+using System.Windows.Forms;
 
 namespace AorusControl
 {
@@ -19,6 +21,10 @@ namespace AorusControl
             internal Func<TimeSpan, Task> Deadline { get; set; }
             internal Action<AppSettings> SaveSettings { get; set; }
             internal Func<TelemetryReading> ReadTelemetry { get; set; }
+            internal Func<PowerLineStatus> PowerSource { get; set; }
+            internal Func<string, Func<bool>, Task<OperationResult>> StartThrottleStop { get; set; }
+            internal Func<string, int, Func<bool>, Task<OperationResult>> SwitchThrottleStop { get; set; }
+            internal Action<string, string, bool> Log { get; set; }
         }
 
         private readonly AppSettings _settings;
@@ -29,6 +35,25 @@ namespace AorusControl
         private Task _worker = Task.CompletedTask;
         private bool _workerRunning;
         private bool _keyboardIdleDimmed;
+        private int _restoreGeneration;
+        private bool _companionStarted;
+        internal string NvThermalNote { get; private set; }
+        internal string QuietWarning
+        {
+            get
+            {
+                return Fan.State == ApplyState.Confirmed && Fan.HasConfirmed && Fan.Confirmed == FanMode.Quiet &&
+                    !string.IsNullOrWhiteSpace(NvThermalNote)
+                    ? UiLanguage.Pick("Вентиляторы: Quiet. Тихий режим NVIDIA не подтверждён.", "Fans: Quiet. NVIDIA quiet mode could not be confirmed.") : null;
+            }
+        }
+        internal string ChargeNote { get; private set; }
+        internal string RestoreNote { get; private set; }
+
+        internal void CancelRestore()
+        {
+            Interlocked.Increment(ref _restoreGeneration);
+        }
 
         internal ControlCoordinator(AppSettings settings, TimeSpan deadline, Dependencies dependencies)
         {
@@ -151,6 +176,11 @@ namespace AorusControl
         {
             string nextActiveId;
             string error;
+            if (_settings.Profiles?.References(id) == true)
+            {
+                Fan.LastError = UiLanguage.Pick("Сначала смените кривую в профилях питания.", "Select a different curve in the power profiles first.");
+                return Task.FromResult(false);
+            }
             var wasActive = string.Equals(_settings.ActiveFanProfileId, id, StringComparison.Ordinal);
             if (!FanProfiles.TryDelete(_settings, id, out nextActiveId, out error))
             {
@@ -377,13 +407,45 @@ namespace AorusControl
 
         internal Task<bool> Restore()
         {
-            LoadDesiredFromSettings();
-            return Enqueue("restore", () => { }, ApplyRestore, result =>
+            var generation = Interlocked.Increment(ref _restoreGeneration);
+            var source = _dependencies.PowerSource?.Invoke() ?? PowerLineStatus.Unknown;
+            bool Current() => generation == Volatile.Read(ref _restoreGeneration) &&
+                (_dependencies.PowerSource == null || _dependencies.PowerSource() == source);
+            RestoreNote = null;
+            ChargeNote = null;
+            return Enqueue("restore", () => { }, () => ApplyRestore(source, Current), result =>
             {
-                CompleteRestore((RestoreExecution)result);
-                return ((RestoreExecution)result).Succeeded;
+                if (generation != Volatile.Read(ref _restoreGeneration)) return false;
+                var restore = result as RestoreExecution;
+                if (!Current() || restore == null || !restore.Discovered)
+                {
+                    RestoreNote = !Current() ? UiLanguage.Pick("Питание изменилось. Применение остановлено.", "Power source changed. Stopped applying settings.")
+                        : (restore == null ? result.Error : UiLanguage.Pick("Нет доступа к оборудованию или неизвестен источник питания.", "Hardware unavailable or power source unknown."));
+                    Block(Fan, RestoreNote);
+                    Block(PowerPlan, RestoreNote);
+                    Block(DynamicBoost, RestoreNote);
+                    Block(Charge, RestoreNote);
+                    Block(Keyboard, RestoreNote);
+                    Block(Rear, RestoreNote);
+                    return false;
+                }
+                restore.Preset?.ApplyTo(_settings);
+                LoadDesiredFromSettings();
+                CompleteRestore(restore);
+                RestoreNote = source == PowerLineStatus.Offline ? UiLanguage.Pick("Батарея", "Battery") :
+                    (source == PowerLineStatus.Online ? UiLanguage.Pick("Сеть", "AC") : UiLanguage.Pick("Настройки", "Settings"));
+                RestoreNote += restore.Succeeded ? UiLanguage.Pick(": применено", ": applied") : UiLanguage.Pick(": применено частично", ": partially applied");
+                if (restore.Throttle != null && !restore.Throttle.Succeeded)
+                    RestoreNote += " · " + restore.Throttle.Error;
+                else if (restore.Slot != 0)
+                    RestoreNote += restore.Throttle?.Succeeded == true ? " · ThrottleStop №" + restore.Slot
+                        : " · " + (restore.Throttle?.Error ?? UiLanguage.Pick("ThrottleStop не переключён", "ThrottleStop profile not switched"));
+                return restore.Succeeded;
             }, () =>
             {
+                if (Interlocked.CompareExchange(ref _restoreGeneration, generation + 1, generation) != generation)
+                    return;
+                RestoreNote = UiLanguage.Pick("Время восстановления истекло.", "Settings restore timed out.");
                 Timeout(Fan);
                 Timeout(PowerPlan);
                 Timeout(DynamicBoost);
@@ -474,6 +536,7 @@ namespace AorusControl
                 if (!ReferenceEquals(completed, operation))
                 {
                     item.Timeout();
+                    LogOperation(item.Key, false, "timeout");
                     item.Completion.TrySetResult(false);
                     try
                     {
@@ -496,13 +559,42 @@ namespace AorusControl
                     execution = new SingleExecution(Failure(false, Error(exception)));
                 }
 
-                item.Completion.TrySetResult(item.Complete(execution));
+                try
+                {
+                    var success = item.Complete(execution);
+                    LogOperation(item.Key, success, execution.Error);
+                    item.Completion.TrySetResult(success);
+                }
+                catch (Exception exception)
+                {
+                    item.Timeout();
+                    LogOperation(item.Key, false, Error(exception));
+                    item.Completion.TrySetResult(false);
+                }
             }
         }
 
-        private async Task<Execution> ApplyFan(FanMode target)
+        private void LogOperation(string key, bool success, string error)
         {
-            var targetResult = await ApplyFanResult(target).ConfigureAwait(false);
+            if (_dependencies.Log == null || (key == "keyboard-idle" && success)) return;
+            try
+            {
+                var note = key == "restore" ? RestoreNote : "";
+                var detail = note + "; fan=" + Fan.State + " " + Fan.LastError +
+                    (NvThermalNote == null ? "" : "; NVIDIA: " + NvThermalNote) +
+                    "; plan=" + PowerPlan.State + " " + PowerPlan.LastError +
+                    "; boost=" + DynamicBoost.State + " " + DynamicBoost.LastError +
+                    "; charge=" + Charge.State + " " + (Charge.LastError ?? ChargeNote) +
+                    "; keyboard=" + Keyboard.State + " " + Keyboard.LastError +
+                    "; rear=" + Rear.State + " " + Rear.LastError + "; " + error;
+                _dependencies.Log(key, detail.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' '), success);
+            }
+            catch { /* Diagnostics must never hold up the hardware queue. */ }
+        }
+
+        private async Task<Execution> ApplyFan(FanMode target, FanTableSnapshot table = null)
+        {
+            var targetResult = await ApplyFanResult(target, table).ConfigureAwait(false);
             if (targetResult.Succeeded)
             {
                 return new FanExecution(targetResult, null);
@@ -535,40 +627,67 @@ namespace AorusControl
             return new ProfileExecution(overlay, dynamicBoost, cpu);
         }
 
-        private async Task<Execution> ApplyRestore()
+        private async Task<Execution> ApplyRestore(PowerLineStatus source, Func<bool> current)
         {
-            bool discovered;
+            var unavailable = new RestoreExecution(false, null, null, null, null, null, null);
+            var selected = _settings.Snapshot();
+            var preset = selected.Profiles?.ForSource(source);
+            if (selected.Profiles?.Separate == true && preset == null) return unavailable;
+            preset?.ApplyTo(selected);
+            int slot = selected.Profiles?.Slot(source) ?? 0;
             try
             {
-                discovered = await _dependencies.Discover().ConfigureAwait(false);
+                if (!current() || !await _dependencies.Discover().ConfigureAwait(false) || !current())
+                    return unavailable;
             }
-            catch
-            {
-                discovered = false;
-            }
+            catch { return unavailable; }
 
-            if (!discovered)
-            {
-                return new RestoreExecution(false, null, null, null, null, null, null);
-            }
-
-            var fan = (FanExecution)await ApplyFan(_settings.FanMode).ConfigureAwait(false);
+            var fan = (FanExecution)await ApplyFan(selected.FanMode, selected.FanTable).ConfigureAwait(false);
+            if (!current()) return unavailable;
             OperationResult powerPlan = null;
-            if (_settings.PowerPlan.HasValue && _dependencies.ApplyPowerPlan != null)
+            if (selected.PowerPlan.HasValue && _dependencies.ApplyPowerPlan != null)
             {
-                powerPlan = await Invoke(() => _dependencies.ApplyPowerPlan(_settings.PowerPlan.Value)).ConfigureAwait(false);
+                var plan = selected.PowerPlan.Value;
+                powerPlan = !fan.Succeeded && IsHighPerformance(plan)
+                    ? Failure(false, UiLanguage.Pick("План не повышен: охлаждение не подтверждено.", "Power plan not raised: cooling unconfirmed."))
+                    : await Invoke(() => _dependencies.ApplyPowerPlan(plan)).ConfigureAwait(false);
             }
 
+            if (!current()) return unavailable;
             OperationResult dynamicBoost = null;
-            if (fan.Succeeded || !_settings.DynamicBoost)
-            {
-                dynamicBoost = await Invoke(() => _dependencies.ApplyDynamicBoost(_settings.DynamicBoost)).ConfigureAwait(false);
-            }
+            if (fan.Succeeded || !selected.DynamicBoost)
+                dynamicBoost = await Invoke(() => _dependencies.ApplyDynamicBoost(selected.DynamicBoost)).ConfigureAwait(false);
 
-            var charge = await Invoke(() => _dependencies.ApplyCharge(_settings.ChargeLimit)).ConfigureAwait(false);
-            var keyboard = await Invoke(() => _dependencies.ApplyLighting(LightingZone.Keyboard, _settings.KeyboardEnabled, _settings.KeyboardBrightness)).ConfigureAwait(false);
-            var rear = await Invoke(() => _dependencies.ApplyLighting(LightingZone.Rear, _settings.RearLightEnabled, _settings.RearBrightness)).ConfigureAwait(false);
-            return new RestoreExecution(true, fan, powerPlan, dynamicBoost, charge, keyboard, rear);
+            if (!current()) return unavailable;
+            var charge = await Invoke(() => _dependencies.ApplyCharge(selected.ChargeLimit)).ConfigureAwait(false);
+            if (!current()) return unavailable;
+            var keyboard = await Invoke(() => _dependencies.ApplyLighting(LightingZone.Keyboard,
+                selected.KeyboardEnabled, selected.KeyboardBrightness)).ConfigureAwait(false);
+            if (!current()) return unavailable;
+            var rear = await Invoke(() => _dependencies.ApplyLighting(LightingZone.Rear,
+                selected.RearLightEnabled, selected.RearBrightness)).ConfigureAwait(false);
+            if (!current()) return unavailable;
+            OperationResult throttle = null;
+            bool launch = !_companionStarted && selected.LaunchThrottleStopOnStart &&
+                _dependencies.StartThrottleStop != null;
+            if (launch || slot != 0)
+            {
+                if (!fan.Succeeded) throttle = Failure(false, UiLanguage.Pick("ThrottleStop: охлаждение не подтверждено.", "ThrottleStop: cooling unconfirmed."));
+                else
+                {
+                    if (launch)
+                    {
+                        throttle = await Invoke(() => _dependencies.StartThrottleStop(selected.ThrottleStopPath, current)).ConfigureAwait(false);
+                        _companionStarted = throttle.Succeeded;
+                    }
+                    if (!current()) return unavailable;
+                    if (slot != 0 && (throttle == null || throttle.Succeeded))
+                        throttle = _dependencies.SwitchThrottleStop == null ? Failure(false, UiLanguage.Pick("ThrottleStop недоступен.", "ThrottleStop unavailable."))
+                            : await Invoke(() => _dependencies.SwitchThrottleStop(selected.ThrottleStopPath, slot, current)).ConfigureAwait(false);
+                }
+            }
+            return new RestoreExecution(true, fan, powerPlan, dynamicBoost, charge, keyboard, rear)
+                { Preset = preset, Throttle = throttle, Slot = slot };
         }
 
         private Task<Execution> ApplySingle(Func<Task<OperationResult>> operation)
@@ -581,11 +700,11 @@ namespace AorusControl
             return new SingleExecution(await Invoke(operation).ConfigureAwait(false));
         }
 
-        private async Task<FanApplyResult> ApplyFanResult(FanMode mode)
+        private async Task<FanApplyResult> ApplyFanResult(FanMode mode, FanTableSnapshot table = null)
         {
             try
             {
-                var result = await _dependencies.ApplyFan(mode, mode == FanMode.DynamicCustom ? _settings.FanTable : null).ConfigureAwait(false);
+                var result = await _dependencies.ApplyFan(mode, mode == FanMode.DynamicCustom ? table ?? _settings.FanTable : null).ConfigureAwait(false);
                 return result ?? new FanApplyResult(false, false, 0, "Fan operation returned no result.");
             }
             catch (Exception exception)
@@ -609,6 +728,8 @@ namespace AorusControl
 
         private void CompleteFan(FanMode target, FanExecution execution, bool persist)
         {
+            NvThermalNote = execution.Target.Succeeded && !string.IsNullOrWhiteSpace(execution.Target.Error)
+                ? "SetNvThermalTarget(" + (target == FanMode.Quiet ? "1" : "0") + "): " + execution.Target.Error : null;
             if (execution.Target.Succeeded)
             {
                 if (persist)
@@ -702,6 +823,7 @@ namespace AorusControl
 
         private void CompleteCharge(ChargeLimit limit, OperationResult result, bool persist)
         {
+            ChargeNote = result?.Succeeded == true ? result.Error : null;
             var previous = _settings.ChargeLimit;
             CompleteBlock(Charge, limit, result, persist, () => _settings.ChargeLimit = limit, () => _settings.ChargeLimit = previous);
         }
@@ -752,6 +874,7 @@ namespace AorusControl
                 return;
             }
 
+            if (!_settings.PowerPlan.HasValue) PowerPlan = new BlockState<PowerPlanMode>();
             CompleteFan(_settings.FanMode, execution.Fan, false);
             if (_settings.PowerPlan.HasValue && execution.PowerPlan != null)
             {
@@ -870,6 +993,11 @@ namespace AorusControl
             state.LastError = error;
         }
 
+        internal static bool IsHighPerformance(PowerPlanMode mode)
+        {
+            return mode == PowerPlanMode.HighPerformance || mode == PowerPlanMode.UltimatePerformance;
+        }
+
         private bool HasSafeFanState()
         {
             return Fan.State == ApplyState.Confirmed && Fan.HasConfirmed;
@@ -954,6 +1082,9 @@ namespace AorusControl
                 Discovered = discovered; Fan = fan; PowerPlan = powerPlan; DynamicBoost = dynamicBoost; Charge = charge; Keyboard = keyboard; Rear = rear;
             }
             internal bool Discovered { get; private set; }
+            internal SourcePreset Preset { get; set; }
+            internal OperationResult Throttle { get; set; }
+            internal int Slot { get; set; }
             internal FanExecution Fan { get; private set; }
             internal OperationResult PowerPlan { get; private set; }
             internal OperationResult DynamicBoost { get; private set; }
@@ -965,7 +1096,7 @@ namespace AorusControl
                 get
                 {
                     return Discovered && Fan != null && Fan.Succeeded && (PowerPlan == null || PowerPlan.Succeeded) &&
-                        All(DynamicBoost, Charge, Keyboard, Rear);
+                        All(DynamicBoost, Charge, Keyboard, Rear) && (Throttle == null ? Slot == 0 : Throttle.Succeeded);
                 }
             }
             internal override bool AnyWriteOccurred { get { return Fan != null && Fan.AnyWriteOccurred; } }

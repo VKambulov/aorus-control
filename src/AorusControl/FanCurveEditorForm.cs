@@ -27,7 +27,7 @@ namespace AorusControl
             _bytes = profile.Bytes;
             _canDelete = canDelete;
 
-            Text = "Кривая вентиляторов";
+            Text = UiLanguage.Pick("Кривая вентиляторов", "Fan curve");
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterParent;
             MinimizeBox = false;
@@ -66,7 +66,7 @@ namespace AorusControl
             nameRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             var nameLabel = new Label
             {
-                Text = "Имя",
+                Text = UiLanguage.Pick("Имя", "Name"),
                 AutoSize = true,
                 Anchor = AnchorStyles.Left,
                 Margin = new Padding(0, 6, 8, 0),
@@ -103,10 +103,10 @@ namespace AorusControl
             };
 
             const int buttonHeight = 48;
-            var deleteWidth = Math.Max(100, TextRenderer.MeasureText("Удалить", Font).Width + 24);
+            var deleteWidth = Math.Max(100, TextRenderer.MeasureText(UiLanguage.Pick("Удалить", "Delete"), Font).Width + 24);
             _deleteButton = new Button
             {
-                Text = "Удалить",
+                Text = UiLanguage.Pick("Удалить", "Delete"),
                 Size = new Size(deleteWidth, buttonHeight),
                 Margin = new Padding(0, 0, 8, 0),
                 FlatStyle = FlatStyle.Flat,
@@ -117,11 +117,11 @@ namespace AorusControl
             _deleteButton.FlatAppearance.BorderSize = 0;
             _deleteButton.Click += DeleteClick;
 
-            var saveWidth = Math.Max(96, TextRenderer.MeasureText("Сохранить", Font).Width + 24);
-            var cancelWidth = Math.Max(96, TextRenderer.MeasureText("Отмена", Font).Width + 24);
+            var saveWidth = Math.Max(96, TextRenderer.MeasureText(UiLanguage.Pick("Сохранить", "Save"), Font).Width + 24);
+            var cancelWidth = Math.Max(96, TextRenderer.MeasureText(UiLanguage.Pick("Отмена", "Cancel"), Font).Width + 24);
             var cancel = new Button
             {
-                Text = "Отмена",
+                Text = UiLanguage.Pick("Отмена", "Cancel"),
                 DialogResult = DialogResult.Cancel,
                 Size = new Size(cancelWidth, buttonHeight),
                 Margin = new Padding(0, 0, 8, 0),
@@ -133,7 +133,7 @@ namespace AorusControl
 
             var save = new Button
             {
-                Text = "Сохранить",
+                Text = UiLanguage.Pick("Сохранить", "Save"),
                 Size = new Size(saveWidth, buttonHeight),
                 Margin = new Padding(0),
                 FlatStyle = FlatStyle.Flat,
@@ -213,10 +213,10 @@ namespace AorusControl
         {
             if (stackCount > 1)
             {
-                return "В куче ×" + stackCount + ". ПКМ по графику — взять одну точку и поставить.";
+                return UiLanguage.Pick("В куче ×", "Stack ×") + stackCount + UiLanguage.Pick(". ПКМ по графику — взять одну точку и поставить.", ". Right-click the graph to place one point.");
             }
 
-            return "Кучи нет. Совместите две точки, затем ПКМ поставит одну из них.";
+            return UiLanguage.Pick("Кучи нет. Совместите две точки, затем ПКМ поставит одну из них.", "No stack. Overlap two points, then right-click to place one.");
         }
 
         private void SaveClick(object sender, EventArgs e)
